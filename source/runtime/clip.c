@@ -284,22 +284,41 @@ typedef struct {
     FlCxform cx;
     Clip *keep;     /* existing instance this entry continues */
     const FlOp *placed;
+    uint32_t stamp; /* the entry belongs to the current plan only if this matches */
 } Plan;
 
 #define MAX_DEPTH 2048
 static Plan plan_buf[MAX_DEPTH];
+static uint32_t plan_stamp;
+static uint16_t touched[MAX_DEPTH];
+static int ntouched;
 
-static void plan_op(Plan *pl, const FlOp *op, int frame)
+/* The plan's entry for a depth, cleared the first time this plan touches it,
+ * so a goto does not clear the whole table. */
+static Plan *plan_entry(int depth)
+{
+    Plan *e = &plan_buf[depth];
+    if (e->stamp != plan_stamp) {
+        memset(e, 0, sizeof *e);
+        e->stamp = plan_stamp;
+        touched[ntouched++] = (uint16_t)depth;
+    }
+    return e;
+}
+
+static void plan_op(const FlOp *op, int frame)
 {
     if (op->depth >= MAX_DEPTH)
         return;
-    Plan *e = &pl[op->depth];
+    Plan *e = plan_entry(op->depth);
     if (op->type == OP_REMOVE) {
         e->used = false;
         return;
     }
     if (op->type == OP_PLACE || (!e->used && (op->flags & PF_CHAR))) {
+        uint32_t st = e->stamp;
         memset(e, 0, sizeof *e);
+        e->stamp = st;
         e->used = true;
         e->ch = op->ch;
         e->place_frame = (uint16_t)frame;
@@ -345,7 +364,8 @@ void clip_goto(Clip *c, int target, bool play)
     Plan *pl = plan_buf;
     /* the plan buffer is static; a nested goto (from a created child's frame 1)
      * never happens during planning, only after it */
-    memset(pl, 0, sizeof(Plan) * MAX_DEPTH);
+    plan_stamp++;
+    ntouched = 0;
     int from;
     if (target < c->frame) {
         from = 1;
@@ -355,7 +375,7 @@ void clip_goto(Clip *c, int target, bool play)
             Clip *k = c->kids[i];
             if (k->depth >= MAX_DEPTH)
                 continue;
-            Plan *e = &pl[k->depth];
+            Plan *e = plan_entry(k->depth);
             e->used = true;
             e->ch = k->ch;
             e->place_frame = k->place_frame;
@@ -365,7 +385,7 @@ void clip_goto(Clip *c, int target, bool play)
     for (int fr = from; fr <= target; fr++) {
         const FlFrame *f = &g_frames[c->spr->frame_first + fr - 1];
         for (uint32_t i = 0; i < f->op_count; i++)
-            plan_op(pl, &g_ops[f->op_first + i], fr);
+            plan_op(&g_ops[f->op_first + i], fr);
     }
     if (target < c->frame) {
         /* match existing instances to the rebuilt plan */
@@ -374,7 +394,7 @@ void clip_goto(Clip *c, int target, bool play)
             if (k->depth >= MAX_DEPTH)
                 continue;
             Plan *e = &pl[k->depth];
-            if (e->used && e->ch == k->ch && e->place_frame == k->place_frame)
+            if (e->stamp == plan_stamp && e->used && e->ch == k->ch && e->place_frame == k->place_frame)
                 e->keep = k;
         }
     }
@@ -384,19 +404,27 @@ void clip_goto(Clip *c, int target, bool play)
         if (k->depth >= MAX_DEPTH)
             continue;
         Plan *e = &pl[k->depth];
-        if (!e->used || e->keep != k)
+        if (e->stamp != plan_stamp || !e->used || e->keep != k)
             remove_child(c, k);
     }
     /* copy the plan into a compact list first: creating children can re-enter
      * clip_goto (a child's frame-1 action is only queued, but be safe) */
+    /* depths in increasing order (insertion sort: plans are small) */
+    for (int i = 1; i < ntouched; i++) {
+        uint16_t d = touched[i];
+        int j = i;
+        while (j > 0 && touched[j - 1] > d) {
+            touched[j] = touched[j - 1];
+            j--;
+        }
+        touched[j] = d;
+    }
     int n = 0;
-    static int order[MAX_DEPTH];
-    for (int d = 0; d < MAX_DEPTH; d++)
-        if (pl[d].used)
-            order[n++] = d;
-    Plan *copy = malloc(sizeof(Plan) * (n ? n : 1));
-    for (int i = 0; i < n; i++)
-        copy[i] = pl[order[i]];
+    Plan stackcopy[32];
+    Plan *copy = ntouched <= 32 ? stackcopy : malloc(sizeof(Plan) * ntouched);
+    for (int i = 0; i < ntouched; i++)
+        if (pl[touched[i]].used)
+            copy[n++] = pl[touched[i]];
     for (int i = 0; i < n; i++) {
         Plan *e = &copy[i];
         Clip *k = e->keep;
@@ -439,7 +467,8 @@ void clip_goto(Clip *c, int target, bool play)
             }
         }
     }
-    free(copy);
+    if (copy != stackcopy)
+        free(copy);
     c->frame = target;
     queue_frame_scripts(c, target);
 }
