@@ -346,6 +346,31 @@ int main(int argc, char **argv)
             mouse_down = false;
         }
         player_tick();
+        {
+            static int last_root = -1;
+            if (P.root->frame != last_root) {
+                GameState gs;
+                port_state(&gs);
+                fprintf(stderr, "f%d: root frame %d (%s) lives %d coins %d babies %d shell %s levels %d\n", f,
+                        P.root->frame, gs.label, gs.lives, gs.coins, gs.babies, gs.shell, gs.levels);
+                last_root = P.root->frame;
+                if (getenv("KOOPA_BUTTONS")) {
+                    float xy[128];
+                    int n = port_buttons(xy, 64);
+                    for (int i = 0; i < n; i++)
+                        fprintf(stderr, "   button %.0f,%.0f\n", xy[2 * i], xy[2 * i + 1]);
+                }
+            }
+        }
+        if (getenv("KOOPA_PY")) {
+            Clip *pl = clip_child_by_name(P.root, str_c("player"));
+            Clip *jp = clip_child_by_name(P.root, str_c("jump"));
+            Clip *lv = clip_child_by_name(P.root, str_c("level"));
+            if (pl)
+                fprintf(stderr, "t%d player y %.1f frame %d  jump %d%s  level x %.1f  keys%s%s\n", f, pl->m.ty, pl->frame,
+                        jp ? jp->frame : -1, jp && jp->playing ? "p" : "s", lv ? lv->m.tx : 0,
+                        P.keys[39] ? " R" : "", P.keys[32] ? " J" : "");
+        }
         if (dump && (every ? f % every == 0 : f == frames)) {
             PortView pv;
             port_top_view(&pv);

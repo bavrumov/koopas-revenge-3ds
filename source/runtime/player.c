@@ -16,8 +16,7 @@
 Player P;
 
 typedef struct {
-    Clip *clip;     /* checked alive by handle */
-    uint16_t gen;
+    uint16_t idx, gen;  /* the clip, as a handle: it may be gone when the item runs */
     uint16_t script;
 } QItem;
 
@@ -32,7 +31,7 @@ void player_queue_script(Clip *c, int script)
         plat_log("action queue full");
         return;
     }
-    queue[qtail].clip = c;
+    queue[qtail].idx = c->idx;
     queue[qtail].gen = c->gen;
     queue[qtail].script = (uint16_t)script;
     qtail = next;
@@ -44,9 +43,9 @@ void player_run_queue(void)
     while (qhead != qtail && guard++ < 100000) {
         QItem it = queue[qhead];
         qhead = (qhead + 1) % QMAX;
-        Clip *c = P.pool[it.clip ? it.clip->idx : 0];
+        Clip *c = P.pool[it.idx];
         /* the clip may have been removed by an earlier action */
-        if (!c || c != it.clip || c->gen != it.gen || !c->alive)
+        if (!c || c->gen != it.gen || !c->alive)
             continue;
         vm_run(it.script, c);
     }
@@ -94,8 +93,7 @@ static void visit(Clip *c)
 
 /* ------------------------------------------------------------------ mouse */
 
-static Clip *hover;        /* button or clip with mouse events under the mouse */
-static uint16_t hover_gen;
+static Value hover;        /* button or clip with mouse events under the mouse (a handle) */
 static bool was_down;
 
 static void run_button_cond(Clip *b, uint16_t cond)
@@ -167,7 +165,7 @@ void player_mouse(float x, float y, bool down)
 
 static void update_mouse(void)
 {
-    Clip *h = hover && P.pool[hover->idx] == hover && hover->gen == hover_gen && hover->alive ? hover : NULL;
+    Clip *h = to_clip(hover);
     Clip *now = player_pick();
     bool down = P.mouse_down;
     if (now != h) {
@@ -181,8 +179,7 @@ static void update_mouse(void)
                 clip_button_state(now, down ? 2 : 1);
             run_button_cond(now, down ? 0x0080 : 0x0001);
         }
-        hover = now;
-        hover_gen = now ? now->gen : 0;
+        hover = v_clip(now);
     } else if (now) {
         if (down && !was_down) {
             if (now->type == DO_BUTTON)
