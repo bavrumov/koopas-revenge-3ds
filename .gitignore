@@ -1,0 +1,17 @@
+# build outputs
+/build/
+*.3dsx
+*.cia
+*.elf
+*.smdh
+*.map
+/romfs/gfx/
+# the original movie (tools/fetch_swf.sh gets it again)
+/orig/
+# tools
+/tools/.venv/
+__pycache__/
+*.pyc
+.DS_Store
+# local settings
+/tools/.ftp

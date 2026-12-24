@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs a tool with the repo's venv; cairocffi needs Homebrew's libcairo on the search path.
+here=$(cd "$(dirname "$0")" && pwd)
+DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib:/usr/local/lib:/usr/lib exec "$here/.venv/bin/python" -I "$@"
