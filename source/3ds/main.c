@@ -194,7 +194,9 @@ int main(void)
 
         GameState gs;
         port_state(&gs);
-        bool level = gs.scene == SCENE_LEVEL;
+        /* playing: buttons are the game's keys. A dialog in a level (quit?) has
+         * mouse buttons: the cursor comes back for it */
+        bool level = gs.scene == SCENE_LEVEL && gs.nbuttons == 0;
         BottomAction act = bottom_update(down, held, &gs);
         if (act == BA_QUIT)
             break;
@@ -237,7 +239,7 @@ int main(void)
                 gpu_rect(0, 0, pv.clip_x0, TOP_H, 0x101010ffu);
                 gpu_rect(pv.clip_x1, 0, TOP_W, TOP_H, 0x101010ffu);
             }
-            if (!level && P.mouse_shown && !bottom_paused())
+            if (!level && (P.mouse_shown || gs.scene == SCENE_LEVEL) && !bottom_paused())
                 bottom_draw_cursor(pv.view.a * cur_x + pv.view.tx, pv.view.d * cur_y + pv.view.ty);
             bottom_draw_top_overlay(&gs);
         }

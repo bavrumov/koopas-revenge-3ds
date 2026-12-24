@@ -308,7 +308,7 @@ static bool click_at(const char *spec, int frame, float *x, float *y)
 int main(int argc, char **argv)
 {
     int frames = 100, every = 0;
-    const char *dump = NULL, *keys = "", *clicks = "", *romfs = "romfs";
+    const char *dump = NULL, *keys = "", *clicks = "", *romfs = "romfs", *go = NULL;
     bool stage = false;
     float scale = 0.6f;
     for (int i = 1; i < argc; i++) {
@@ -318,6 +318,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--keys") && i + 1 < argc) keys = argv[++i];
         else if (!strcmp(argv[i], "--click") && i + 1 < argc) clicks = argv[++i];
         else if (!strcmp(argv[i], "--romfs") && i + 1 < argc) romfs = argv[++i];
+        else if (!strcmp(argv[i], "--goto") && i + 1 < argc) go = argv[++i];
         else if (!strcmp(argv[i], "--stage")) stage = true;
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = (float)atof(argv[++i]);
         else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
@@ -337,6 +338,13 @@ int main(int argc, char **argv)
     bool mouse_down = false;
     for (int f = 1; f <= frames; f++) {
         apply_keys(keys, f);
+        if (go && atoi(go) == f) {
+            /* F:LABEL  jump the root timeline to a label, as the bottom screen's level list does */
+            const char *lab = strchr(go, ':');
+            int fr = lab ? clip_find_label(P.root, str_c(lab + 1)) : 0;
+            if (fr)
+                clip_goto(P.root, fr, false);
+        }
         float mx, my;
         if (click_at(clicks, f, &mx, &my)) {
             player_mouse(mx, my, true);
@@ -361,6 +369,13 @@ int main(int argc, char **argv)
                         fprintf(stderr, "   button %.0f,%.0f\n", xy[2 * i], xy[2 * i + 1]);
                 }
             }
+        }
+        if (getenv("KOOPA_NBUTTONS")) {
+            float xy[128];
+            int n = port_buttons(xy, 64);
+            fprintf(stderr, "b%d %d buttons%s", f, n, n ? ":" : "\n");
+            for (int i = 0; i < n; i++)
+                fprintf(stderr, " %.0f,%.0f%s", xy[2 * i], xy[2 * i + 1], i == n - 1 ? "\n" : "");
         }
         if (getenv("KOOPA_PY")) {
             Clip *pl = clip_child_by_name(P.root, str_c("player"));

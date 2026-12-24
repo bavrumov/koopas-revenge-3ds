@@ -33,6 +33,7 @@ typedef struct {
     const char *level_name;
     float progress;         /* 0..1 through the level, -1 unknown */
     bool music;
+    int nbuttons;           /* the movie's buttons on screen (in a level: a dialog is up) */
 } GameState;
 
 void port_init(void);

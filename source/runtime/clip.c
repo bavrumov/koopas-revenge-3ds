@@ -156,7 +156,13 @@ Clip *clip_new(int type, int ch, Clip *parent)
     c->cx = CX_IDENT;
     c->visible = true;
     c->xscale = c->yscale = 100;
-    c->exec_order = P.exec_counter++;
+    /* AVM1's execution list: a clip joins it (newest first) when it is made,
+     * except the first-frame children of a sprite that has not run yet, which
+     * join when that sprite first runs (Flash builds them then); see player.c */
+    if (parent && parent->type == DO_SPRITE && !parent->loaded)
+        c->exec_order = 0;
+    else
+        c->exec_order = ++P.exec_counter;
     c->born = P.frame_counter;
     if (type == DO_SPRITE) {
         c->spr = &g_sprites[ch ? g_chars[ch].idx : 0];
@@ -657,7 +663,17 @@ bool clip_hittest(Clip *a, Clip *b)
         return false;
     if (!clip_bounds(b, &mb, &bx0, &by0, &bx1, &by1))
         return false;
-    return ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1;
+    bool hit = ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1;
+#ifdef KOOPA_HOST
+    static int dbg = -1;
+    if (dbg < 0)
+        dbg = getenv("KOOPA_HIT") != NULL;
+    if (dbg && hit && a->name)
+        fprintf(stderr, "  hit %s[%.0f,%.0f %.0f,%.0f] ch%d vs ch%d d%d (in ch%d d%d) [%.0f,%.0f %.0f,%.0f]\n", a->name->s,
+                ax0, ay0, ax1, ay1, a->ch, b->ch, b->depth, b->parent ? b->parent->ch : -1,
+                b->parent ? b->parent->depth : -1, bx0, by0, bx1, by1);
+#endif
+    return hit;
 }
 
 /* ------------------------------------------------------------------ properties */

@@ -76,6 +76,10 @@ void port_state(GameState *gs)
 {
     memset(gs, 0, sizeof *gs);
     gs->label = root_label(&gs->root_frame);
+    {
+        float xy[128];
+        gs->nbuttons = port_buttons(xy, 64);
+    }
     Clip *r = P.root;
     gs->lives = var_int(r, "lives", 0);
     gs->coins = var_int(r, "coins", 0);

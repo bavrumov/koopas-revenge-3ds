@@ -1,11 +1,15 @@
 /* player.c: the frame loop.
  *
- * Each tick walks the display tree (a clip, then its children from the highest
- * depth down, as AVM1's execution list runs newest first): a clip's first visit
- * queues its load event, later visits queue enterFrame, then a playing sprite
- * advances a frame (a clip made during this tick waits for the next). The queued
- * actions — frame scripts, clip events, button actions — run after the walk, in
- * order, including those queued while running. */
+ * Each tick runs the sprites in AVM1's execution order: newest first, by when
+ * each joined the execution list (Clip.exec_order). A sprite's first-frame
+ * children join when the sprite itself first runs, as Flash builds them then;
+ * so a level's ground pieces run before clips placed after the level on the
+ * same root frame. That order is visible to the game: it decides, for one,
+ * whether a jump started by the ground's script advances in the same tick.
+ * A sprite's first run queues its load event, later runs enterFrame, then a
+ * playing sprite advances a frame (one made this tick waits for the next).
+ * The queued actions (frame scripts, clip events, button actions) run after the
+ * pass, in order, including those queued while running. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,35 +64,88 @@ static void queue_events(Clip *c, int mask)
     }
 }
 
-static void visit(Clip *c)
+static void run_sprite(Clip *c)
 {
-    if (c->type == DO_SPRITE) {
-        if (!c->loaded) {
-            c->loaded = true;
-            queue_events(c, EV_LOAD);
-        } else {
-            queue_events(c, EV_ENTERFRAME);
+    if (!c->loaded) {
+        c->loaded = true;
+        /* its first-frame children join the execution list now, in depth order */
+        for (int i = 0; i < c->nkids; i++)
+            if (c->kids[i]->exec_order == 0)
+                c->kids[i]->exec_order = ++P.exec_counter;
+        queue_events(c, EV_LOAD);
+    } else {
+        queue_events(c, EV_ENTERFRAME);
+    }
+    if (c->born != P.frame_counter)
+        clip_advance(c);
+}
+
+typedef struct {
+    uint32_t order;
+    Value h;
+} ExecEnt;
+
+static ExecEnt *exec_list;
+static int exec_n, exec_cap;
+
+/* the sprites on the execution list (only_new: those that have not run yet) */
+static void collect(Clip *c, bool only_new)
+{
+    if (c->type == DO_SPRITE && c->exec_order && (!only_new || !c->loaded)) {
+        if (exec_n == exec_cap) {
+            exec_cap = exec_cap ? exec_cap * 2 : 1024;
+            exec_list = realloc(exec_list, sizeof *exec_list * exec_cap);
         }
-        if (c->born != P.frame_counter)
-            clip_advance(c);
+        exec_list[exec_n].order = c->exec_order;
+        exec_list[exec_n].h = v_clip(c);
+        exec_n++;
     }
-    if (c->type != DO_SPRITE && c->type != DO_BUTTON)
-        return;
-    /* children can change while advancing: walk a snapshot by handle */
-    int n = c->nkids;
-    if (n == 0)
-        return;
-    Value tmp[256];
-    Value *h = n <= 256 ? tmp : malloc(sizeof(Value) * n);
-    for (int i = 0; i < n; i++)
-        h[i] = v_clip(c->kids[i]);
-    for (int i = n - 1; i >= 0; i--) {
-        Clip *k = to_clip(h[i]);
-        if (k && k->parent == c)
-            visit(k);
+    if (c->type == DO_SPRITE || c->type == DO_BUTTON)
+        for (int i = 0; i < c->nkids; i++)
+            collect(c->kids[i], only_new);
+}
+
+static int newest_first(const void *a, const void *b)
+{
+    uint32_t x = ((const ExecEnt *)a)->order, y = ((const ExecEnt *)b)->order;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+static void run_pass(bool only_new)
+{
+    exec_n = 0;
+    collect(P.root, only_new);
+    qsort(exec_list, exec_n, sizeof *exec_list, newest_first);
+    /* run by handle: a sprite's actions can remove others */
+    int n = exec_n;
+    ExecEnt *snap = malloc(sizeof *snap * (n ? n : 1));
+    memcpy(snap, exec_list, sizeof *snap * n);
+    for (int i = 0; i < n; i++) {
+        Clip *c = to_clip(snap[i].h);
+        if (c && (!only_new || !c->loaded))
+            run_sprite(c);
     }
-    if (h != tmp)
-        free(h);
+    free(snap);
+}
+
+static bool any_new(Clip *c)
+{
+    if (c->type == DO_SPRITE && c->exec_order && !c->loaded)
+        return true;
+    if (c->type == DO_SPRITE || c->type == DO_BUTTON)
+        for (int i = 0; i < c->nkids; i++)
+            if (any_new(c->kids[i]))
+                return true;
+    return false;
+}
+
+static void visit_all(void)
+{
+    run_pass(false);
+    /* sprites that joined during the pass (children built by a first run, or
+     * placed by a frame advance) get their load event in this tick too */
+    for (int guard = 0; guard < 32 && any_new(P.root); guard++)
+        run_pass(true);
 }
 
 /* ------------------------------------------------------------------ mouse */
@@ -225,7 +282,7 @@ void player_tick(void)
     P.frame_counter++;
     update_mouse();
     player_run_queue();
-    visit(P.root);
+    visit_all();
     player_run_queue();
 }
 

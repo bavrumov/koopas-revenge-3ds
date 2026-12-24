@@ -34,6 +34,7 @@ typedef struct {
 typedef struct {
     C3D_Tex tex;
     bool loaded;
+    bool failed;        /* cannot be a texture (too big): do not try every frame */
     uint32_t last;
     unsigned bytes;
     uint16_t w2, h2;
@@ -101,9 +102,16 @@ static C3D_Tex *get_tex(int img)
     t->last = frame_no;
     if (t->loaded)
         return &t->tex;
+    if (t->failed)
+        return NULL;
     const FlImage *im = &g_images[img];
     unsigned w2 = pow2(im->w), h2 = pow2(im->h);
     unsigned bytes = w2 * h2 * 4;
+    if (w2 > 1024 || h2 > 1024) {
+        plat_log("image %d is %ux%u: larger than a texture can be", img, im->w, im->h);
+        t->failed = true;
+        return NULL;
+    }
     evict(bytes);
     uint8_t *rgba = malloc((size_t)im->w * im->h * 4);
     if (!rgba || !pak_image(img, rgba)) {
@@ -115,6 +123,8 @@ static C3D_Tex *get_tex(int img)
         unsigned keep = tex_bytes;
         evict(TEX_BUDGET);
         if (tex_bytes == keep || !C3D_TexInit(&t->tex, (u16)w2, (u16)h2, GPU_RGBA8)) {
+            plat_log("no room for image %d (%ux%u), %u KB in textures, %lu KB linear free", img, im->w, im->h,
+                     tex_bytes >> 10, (unsigned long)(linearSpaceFree() >> 10));
             free(rgba);
             return NULL;
         }

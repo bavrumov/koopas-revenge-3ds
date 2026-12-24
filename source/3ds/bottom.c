@@ -138,10 +138,22 @@ static void goto_root_label(const char *label)
 /* ------------------------------------------------------------------ touch */
 
 static float mirror_s, mirror_ox, mirror_oy;
+#define MIRROR_TOP 22
+
+/* the menus' copy: under a header, as large as fits, centred */
+static void mirror_layout(void)
+{
+    float sx = BW / g_stage_w, sy = (BH - MIRROR_TOP) / g_stage_h;
+    mirror_s = sx < sy ? sx : sy;
+    mirror_ox = (BW - g_stage_w * mirror_s) / 2;
+    mirror_oy = MIRROR_TOP + (BH - MIRROR_TOP - g_stage_h * mirror_s) / 2;
+}
 
 static bool mirror_scene(const GameState *gs)
 {
-    return gs->scene != SCENE_LEVEL && strcmp(gs->label, "map") != 0;
+    if (gs->scene == SCENE_LEVEL)
+        return gs->nbuttons > 0;     /* a dialog: tap its buttons */
+    return strcmp(gs->label, "map") != 0;
 }
 
 bool bottom_touch_stage(const GameState *gs, float *x, float *y)
@@ -150,9 +162,9 @@ bool bottom_touch_stage(const GameState *gs, float *x, float *y)
         return false;
     touchPosition t;
     hidTouchRead(&t);
-    mirror_s = BW / g_stage_w;
-    mirror_ox = 0;
-    mirror_oy = (BH - g_stage_h * mirror_s) / 2;
+    if (t.py < MIRROR_TOP)
+        return false;
+    mirror_layout();
     *x = (t.px - mirror_ox) / mirror_s;
     *y = (t.py - mirror_oy) / mirror_s;
     return true;
@@ -336,12 +348,18 @@ static void draw_map(const GameState *gs)
 
 static void draw_mirror(void)
 {
-    mirror_s = BW / g_stage_w;
-    mirror_oy = (BH - g_stage_h * mirror_s) / 2;
-    FlMatrix v = {mirror_s, 0, 0, mirror_s, 0, mirror_oy};
+    mirror_layout();
+    FlMatrix v = {mirror_s, 0, 0, mirror_s, mirror_ox, mirror_oy};
     gpu_set_view(&v);
+    gpu_rect(0, 0, g_stage_w, g_stage_h, g_bgcolor);
     render_clip(P.root, &M_IDENT);
     gpu_set_view(&ID);
+    /* cover what the movie drew outside the stage */
+    gpu_rect(0, MIRROR_TOP, mirror_ox, BH, C_BG);
+    gpu_rect(BW - mirror_ox, MIRROR_TOP, BW, BH, C_BG);
+    gpu_rect(0, 0, BW, MIRROR_TOP, 0x10261aff);
+    textb(8, 5, 11, C_ACCENT, "Touch screen");
+    text(84, 6, 10, C_DIM, "tap the menu, or D-Pad + A on top");
 }
 
 static void draw_pause(void)
@@ -363,7 +381,9 @@ void bottom_draw(const GameState *gs, unsigned cpu_ms, float fps)
 {
     cur_fps = fps;
     gpu_begin_screen(1, C_BG, &ID);
-    if (gs->scene == SCENE_LEVEL)
+    if (gs->scene == SCENE_LEVEL && gs->nbuttons > 0)
+        draw_mirror();
+    else if (gs->scene == SCENE_LEVEL)
         draw_level(gs);
     else if (!strcmp(gs->label, "map"))
         draw_map(gs);
