@@ -124,8 +124,11 @@ static C3D_Tex *get_tex(int img)
     unsigned tiles_w = w2 >> 3;
     for (unsigned y = 0; y < im->h; y++) {
         const uint8_t *src = rgba + (size_t)y * im->w * 4;
+        /* the PICA's texture rows run bottom-up: texture coordinate v (from the
+         * image's top) samples memory row h2-1-v, so image row y goes there */
+        unsigned ty = h2 - 1 - y;
         for (unsigned x = 0; x < im->w; x++, src += 4) {
-            unsigned o = (((y >> 3) * tiles_w + (x >> 3)) * 64 + morton(x & 7, y & 7)) * 4;
+            unsigned o = (((ty >> 3) * tiles_w + (x >> 3)) * 64 + morton(x & 7, ty & 7)) * 4;
             dst[o + 0] = src[3];
             dst[o + 1] = src[2];
             dst[o + 2] = src[1];

@@ -51,6 +51,18 @@ bool pak_open(const char *dir)
     return true;
 }
 
+void pak_close(void)
+{
+    /* before the file system goes away: libc's exit would close it later, on a
+     * device that no longer exists */
+    if (sounds)
+        fclose(sounds);
+    sounds = NULL;
+    free(shapes);
+    shapes = NULL;
+    shapes_len = 0;
+}
+
 bool pak_image(int img, uint8_t *out)
 {
     const FlImage *im = &g_images[img];

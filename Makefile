@@ -105,6 +105,9 @@ DEPENDS	:=	$(OFILES:.o=.d)
 
 $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 $(OFILES_SOURCES) : $(HFILES)
+
+# main.c prints the commit: rebuild it when HEAD moves
+main.o : $(wildcard $(TOPDIR)/.git/logs/HEAD)
 $(OUTPUT).elf	:	$(OFILES)
 
 %.bin.o	%_bin.h :	%.bin

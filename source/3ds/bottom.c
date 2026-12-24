@@ -25,7 +25,8 @@
 #define C_PANEL_HI 0x4c8a4fffu
 #define C_TEXT 0xf4f1dcffu
 #define C_DIM 0xa9b8a0ffu
-#define C_LOCK 0x55615affu
+#define C_LOCK 0x8a978dffu
+#define C_LOCKED_PANEL 0x22302affu
 #define C_ACCENT 0xf7c531ffu
 #define C_RED 0xd9453affu
 
@@ -249,14 +250,22 @@ BottomAction bottom_update(uint32_t down, uint32_t held, const GameState *gs)
 
 /* ------------------------------------------------------------------ drawing */
 
+static float cur_fps;
+
 static void header(const char *title)
 {
     gpu_rect(0, 0, BW, 24, 0x10261aff);
     textb(8, 5, 13, C_ACCENT, title);
-    char v[32];
-    snprintf(v, sizeof v, "v" APP_VERSION);
-    float w = text_width(FONT_SANS, false, 10, v);
-    text(BW - 8 - w, 7, 10, C_DIM, v);
+}
+
+/* the frame rate, always in the top right corner (the movie's own rate is 20) */
+static void fps_badge(void)
+{
+    char v[24];
+    snprintf(v, sizeof v, "%.0f fps", cur_fps);
+    float w = text_width(FONT_SANS, true, 10, v);
+    gpu_rect(BW - w - 12, 4, BW - 4, 20, 0x000000a0u);
+    textb(BW - w - 8, 6, 10, cur_fps >= 19.5f || cur_fps == 0 ? C_DIM : C_RED, v);
 }
 
 static void stat_card(float x, int ch, float iscale, const char *label, int value)
@@ -311,8 +320,10 @@ static void draw_map(const GameState *gs)
     for (int i = 0; i < NLEVELS; i++) {
         Rect r = level_rect(i);
         bool open = gs->levels > LEVELS[i].need;
-        panel(&r, open ? C_PANEL : 0x26332bffu);
-        text(r.x0 + 6, r.y0 + 7, 10, open ? C_TEXT : C_LOCK, LEVELS[i].name);
+        panel(&r, open ? C_PANEL : C_LOCKED_PANEL);
+        if (open)
+            gpu_rect(r.x0, r.y0, r.x0 + 3, r.y1, C_ACCENT);
+        text(r.x0 + 7, r.y0 + 7, 10, open ? C_TEXT : C_LOCK, LEVELS[i].name);
     }
     panel(&SAVE_BTN, C_PANEL_HI);
     text_center((SAVE_BTN.x0 + SAVE_BTN.x1) / 2, SAVE_BTN.y0 + 6, 11, C_TEXT, "Save", true);
@@ -345,10 +356,12 @@ static void draw_pause(void)
         panel(r, i == pause_sel ? C_PANEL_HI : C_PANEL);
         text_center((r->x0 + r->x1) / 2, r->y0 + 10, 13, C_TEXT, labels[i], true);
     }
+    text_center(BW / 2, 224, 10, C_DIM, "A choose   B resume   Y screenshot", false);
 }
 
-void bottom_draw(const GameState *gs, unsigned cpu_ms)
+void bottom_draw(const GameState *gs, unsigned cpu_ms, float fps)
 {
+    cur_fps = fps;
     gpu_begin_screen(1, C_BG, &ID);
     if (gs->scene == SCENE_LEVEL)
         draw_level(gs);
@@ -358,6 +371,7 @@ void bottom_draw(const GameState *gs, unsigned cpu_ms)
         draw_mirror();
     if (paused)
         draw_pause();
+    fps_badge();
     if (hidKeysHeld() & KEY_SELECT && hidKeysHeld() & KEY_R) {
         char dbg[64];
         int nt;

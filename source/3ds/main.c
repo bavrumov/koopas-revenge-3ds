@@ -13,6 +13,9 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "../../include/stb_image_write.h"
+
 #include "audio.h"
 #include "bottom.h"
 #include "gpu.h"
@@ -62,6 +65,40 @@ void plat_save_write(const char *name, const char *buf, size_t len)
     fclose(f);
     remove(p);
     rename(tmp, p);
+}
+
+/* ------------------------------------------------------------------ screenshots */
+
+/* Both screens as PNGs in the save folder (Y while paused), to check the port
+ * without a camera. The framebuffers are BGR, stored column by column from the
+ * bottom of each column. */
+static void screenshot(void)
+{
+    static int n;
+    const gfxScreen_t scr[2] = {GFX_TOP, GFX_BOTTOM};
+    const char *name[2] = {"top", "bottom"};
+    for (int s = 0; s < 2; s++) {
+        u16 fw, fh;
+        u8 *fb = gfxGetFramebuffer(scr[s], GFX_LEFT, &fw, &fh);   /* fw = 240, fh = width */
+        int w = fh, h = fw;
+        u8 *rgb = malloc((size_t)w * h * 3);
+        if (!rgb)
+            return;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const u8 *p = fb + ((size_t)x * h + (h - 1 - y)) * 3;
+                u8 *o = rgb + ((size_t)y * w + x) * 3;
+                o[0] = p[2];
+                o[1] = p[1];
+                o[2] = p[0];
+            }
+        char path[128];
+        snprintf(path, sizeof path, SAVE_DIR "/shot_%02d_%s.png", n, name[s]);
+        stbi_write_png(path, w, h, 3, rgb, w * 3);
+        free(rgb);
+    }
+    plat_log("screenshot %d", n);
+    n++;
 }
 
 /* ------------------------------------------------------------------ input */
@@ -134,14 +171,17 @@ int main(void)
     bottom_init();
 
     int vb = 0;
-    u64 tick_t0 = svcGetSystemTick();
-    unsigned cpu_ms = 0;
+    u64 fps_t0 = svcGetSystemTick();
+    unsigned cpu_ms = 0, fps_ticks = 0;
+    float fps = 0;
     while (aptMainLoop()) {
         hidScanInput();
         u32 down = hidKeysDown(), held = hidKeysHeld(), up = hidKeysUp();
         (void)up;
         if ((held & (KEY_L | KEY_R | KEY_START)) == (KEY_L | KEY_R | KEY_START))
             break;
+        if (bottom_paused() && (down & KEY_Y))
+            screenshot();
         audio_update();
         if (++vb < 3) {
             /* the movie runs at 20 fps: work on every third frame */
@@ -201,24 +241,34 @@ int main(void)
                 bottom_draw_cursor(pv.view.a * cur_x + pv.view.tx, pv.view.d * cur_y + pv.view.ty);
             bottom_draw_top_overlay(&gs);
         }
-        bottom_draw(&gs, cpu_ms);
+        bottom_draw(&gs, cpu_ms, fps);
         gpu_end_frame();
 
-        cpu_ms = (unsigned)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC);
+        u64 now = svcGetSystemTick();
+        cpu_ms = (unsigned)((now - t0) / CPU_TICKS_PER_MSEC);
+        fps_ticks++;
+        if (now - fps_t0 >= (u64)SYSCLOCK_ARM11) {
+            fps = fps_ticks * (float)SYSCLOCK_ARM11 / (float)(now - fps_t0);
+            fps_ticks = 0;
+            fps_t0 = now;
+        }
         if ((P.frame_counter % 200) == 0) {
             int nt;
             unsigned tb;
             gpu_stats(&nt, &tb);
-            plat_log("frame %lu: %u ms, %d textures, %u KB, linear free %lu KB", (unsigned long)P.frame_counter,
-                     cpu_ms, nt, tb >> 10, (unsigned long)(linearSpaceFree() >> 10));
+            plat_log("frame %lu: %.1f fps, %u ms, %d textures, %u KB, linear free %lu KB", (unsigned long)P.frame_counter,
+                     fps, cpu_ms, nt, tb >> 10, (unsigned long)(linearSpaceFree() >> 10));
         }
-        (void)tick_t0;
     }
+    plat_log("exit");
     audio_exit();
+    pak_close();
     gpu_exit();
+    if (log_file) {
+        fclose(log_file);
+        log_file = NULL;
+    }
     romfsExit();
     gfxExit();
-    if (log_file)
-        fclose(log_file);
     return 0;
 }
