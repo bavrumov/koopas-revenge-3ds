@@ -434,6 +434,10 @@ def main():
         need.add((t['font'], bold, max(6, min(px, 64))))
         # the same size at the base scale, for text shown unscaled elsewhere
         need.add((t['font'], bold, max(6, min(int(round(t['height'] / 20.0 * SCREEN_SCALE)), 64))))
+    # the port's own screens (sans, regular and bold)
+    for px in (10, 11, 13, 16, 22):
+        need.add((0, False, px))
+        need.add((0, True, px))
     if not no_images:
         from fonts import bake, CHARS
         for face, bold, px in sorted(need):

@@ -40,5 +40,9 @@ void port_top_view(PortView *pv);
 void port_set_top_filter(bool on);
 void port_state(GameState *gs);
 void port_debug_dump(FILE *f);
+/* The movie's buttons on the stage (centres, stage px); returns how many. */
+int port_buttons(float *xy, int max);
+/* Moves (x, y) to the nearest button in a direction: 0 left, 1 right, 2 up, 3 down. */
+void port_snap(int dir, float *x, float *y);
 
 #endif

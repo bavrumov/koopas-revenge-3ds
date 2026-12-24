@@ -84,7 +84,20 @@ void port_state(GameState *gs)
     gs->shell = var_str(r, "shell");
     gs->music = to_bool(props_get(&r->vars, str_c("musicon")) ? *props_get(&r->vars, str_c("musicon")) : v_bool(false));
     gs->progress = -1;
-    gs->scene = clip_child_by_name(r, s_level) ? SCENE_LEVEL : SCENE_OTHER;
+    Clip *lv = clip_child_by_name(r, s_level);
+    gs->scene = lv ? SCENE_LEVEL : SCENE_OTHER;
+    if (lv) {
+        /* how far the koopa (fixed on the stage) is through the level's width */
+        FlMatrix g;
+        float x0, y0, x1, y1;
+        clip_global_matrix(lv, &g);
+        Clip *pl = clip_child_by_name(r, s_player);
+        if (pl && clip_bounds(lv, &g, &x0, &y0, &x1, &y1) && x1 - x0 > g_stage_w) {
+            float px = pl->m.tx;
+            float p = (px - x0 - g_stage_w / 2) / (x1 - x0 - g_stage_w);
+            gs->progress = p < 0 ? 0 : p > 1 ? 1 : p;
+        }
+    }
 }
 
 static void dump_tree(FILE *f, Clip *c, int ind)
@@ -110,4 +123,77 @@ void port_debug_dump(FILE *f)
         fprintf(f, "  %s = %s\n", P.root->vars.p[i].name->s, to_str(P.root->vars.p[i].v)->s);
     if (getenv("KOOPA_TREE"))
         dump_tree(f, P.root, 1);
+}
+
+/* ------------------------------------------------------------------ menu navigation */
+
+typedef struct { float x, y; } Pt;
+
+static void collect(Clip *c, const FlMatrix *pm, Pt *out, int *n, int max)
+{
+    if (!c->visible || *n >= max)
+        return;
+    FlMatrix m;
+    mat_mul(&c->m, pm, &m);
+    if (c->type == DO_BUTTON) {
+        float x0, y0, x1, y1;
+        if (button_hit_bounds(c, &m, &x0, &y0, &x1, &y1)) {
+            /* only buttons on the stage */
+            float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            if (cx >= 0 && cy >= 0 && cx <= g_stage_w && cy <= g_stage_h) {
+                out[*n].x = cx;
+                out[*n].y = cy;
+                (*n)++;
+            }
+        }
+        return;
+    }
+    if (c->type != DO_SPRITE)
+        return;
+    for (int i = 0; i < c->nkids; i++)
+        collect(c->kids[i], &m, out, n, max);
+}
+
+int port_buttons(float *xy, int max)
+{
+    Pt pts[64];
+    int n = 0;
+    collect(P.root, &M_IDENT, pts, &n, max < 64 ? max : 64);
+    for (int i = 0; i < n; i++) {
+        xy[2 * i] = pts[i].x;
+        xy[2 * i + 1] = pts[i].y;
+    }
+    return n;
+}
+
+void port_snap(int dir, float *x, float *y)
+{
+    float xy[128];
+    int n = port_buttons(xy, 64);
+    float best = 1e9f;
+    int bi = -1;
+    for (int i = 0; i < n; i++) {
+        float dx = xy[2 * i] - *x, dy = xy[2 * i + 1] - *y;
+        float along, perp;
+        switch (dir) {
+        case 0: along = -dx; perp = dy; break;
+        case 1: along = dx; perp = dy; break;
+        case 2: along = -dy; perp = dx; break;
+        default: along = dy; perp = dx; break;
+        }
+        if (along < 4)
+            continue;
+        float score = along + 2.5f * fabsf(perp);
+        if (score < best) {
+            best = score;
+            bi = i;
+        }
+    }
+    if (bi < 0 && n > 0 && (*x < 0 || *y < 0)) {
+        bi = 0;
+    }
+    if (bi >= 0) {
+        *x = xy[2 * bi];
+        *y = xy[2 * bi + 1];
+    }
 }

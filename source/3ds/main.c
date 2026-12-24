@@ -1,0 +1,224 @@
+/* main.c: A Koopa's Revenge on the 3DS.
+ *
+ * The movie runs at its own 20 frames a second on the top screen. Buttons map
+ * to the keys the game reads (arrows, Space, Ctrl, Esc, X, Y); its mouse menus
+ * get a cursor (Circle Pad, the D-Pad jumps between buttons, A clicks) and the
+ * touch screen. The bottom screen is the port's own: a touch copy of the menus,
+ * the game's status in levels, the pause menu, saves. */
+#include <3ds.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "audio.h"
+#include "bottom.h"
+#include "gpu.h"
+#include "../game/port.h"
+#include "../runtime/flash.h"
+#include "../runtime/pak.h"
+#include "../runtime/render.h"
+
+#define SAVE_DIR "sdmc:/3ds/koopas_revenge_3ds"
+
+static FILE *log_file;
+
+void plat_log(const char *fmt, ...)
+{
+    if (!log_file)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(log_file, "[%lu] ", (unsigned long)P.frame_counter);
+    vfprintf(log_file, fmt, ap);
+    fputc('\n', log_file);
+    fflush(log_file);
+    va_end(ap);
+}
+
+bool plat_save_read(const char *name, char *buf, size_t cap, size_t *len)
+{
+    char p[256];
+    snprintf(p, sizeof p, SAVE_DIR "/%s", name);
+    FILE *f = fopen(p, "rb");
+    if (!f)
+        return false;
+    *len = fread(buf, 1, cap, f);
+    fclose(f);
+    return true;
+}
+
+void plat_save_write(const char *name, const char *buf, size_t len)
+{
+    char p[256], tmp[260];
+    snprintf(p, sizeof p, SAVE_DIR "/%s", name);
+    snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    FILE *f = fopen(tmp, "wb");
+    if (!f)
+        return;
+    fwrite(buf, 1, len, f);
+    fclose(f);
+    remove(p);
+    rename(tmp, p);
+}
+
+/* ------------------------------------------------------------------ input */
+
+static float cur_x = 275, cur_y = 200;     /* cursor, stage coordinates */
+static bool touch_was;
+
+static void map_keys(u32 held)
+{
+    memset(P.keys, 0, sizeof P.keys);
+    P.keys[37] = (held & (KEY_DLEFT | KEY_CPAD_LEFT)) != 0;
+    P.keys[39] = (held & (KEY_DRIGHT | KEY_CPAD_RIGHT)) != 0;
+    P.keys[38] = (held & (KEY_DUP | KEY_CPAD_UP)) != 0;
+    P.keys[40] = (held & (KEY_DDOWN | KEY_CPAD_DOWN)) != 0;
+    P.keys[32] = (held & (KEY_A | KEY_B)) != 0;      /* jump, flutter */
+    P.keys[17] = (held & (KEY_X | KEY_Y)) != 0;      /* run, fire */
+    P.keys[27] = (held & KEY_SELECT) != 0;           /* the game's quit menu */
+    P.keys[88] = (held & KEY_L) != 0;
+    P.keys[89] = (held & KEY_R) != 0;
+    P.keys[13] = P.keys[32];
+}
+
+static void menu_cursor(u32 down, u32 held, bool level)
+{
+    if (level)
+        return;
+    circlePosition cp;
+    hidCircleRead(&cp);
+    if (abs(cp.dx) > 15 || abs(cp.dy) > 15) {
+        cur_x += cp.dx / 20.0f;
+        cur_y -= cp.dy / 20.0f;
+    }
+    int dir = (down & KEY_DLEFT) ? 0 : (down & KEY_DRIGHT) ? 1 : (down & KEY_DUP) ? 2 : (down & KEY_DDOWN) ? 3 : -1;
+    if (dir >= 0)
+        port_snap(dir, &cur_x, &cur_y);
+    if (cur_x < 0) cur_x = 0;
+    if (cur_y < 0) cur_y = 0;
+    if (cur_x > g_stage_w) cur_x = g_stage_w;
+    if (cur_y > g_stage_h) cur_y = g_stage_h;
+    (void)held;
+}
+
+/* ------------------------------------------------------------------ main */
+
+int main(void)
+{
+    osSetSpeedupEnable(true);
+    gfxInitDefault();
+    romfsInit();
+    mkdir("sdmc:/3ds", 0777);
+    mkdir(SAVE_DIR, 0777);
+    log_file = fopen(SAVE_DIR "/log.txt", "w");
+    plat_log("A Koopa's Revenge 3DS " APP_VERSION " (" BUILD_COMMIT ")");
+    gpu_init();
+    if (!pak_open("romfs:")) {
+        consoleInit(GFX_BOTTOM, NULL);
+        printf("romfs:/shapes.pak is missing\n");
+        while (aptMainLoop()) {
+            hidScanInput();
+            if (hidKeysDown() & KEY_START)
+                break;
+            gspWaitForVBlank();
+        }
+        return 0;
+    }
+    bool snd = audio_init();
+    plat_log("sound %s", snd ? "on" : "off (no /3ds/dspfirm.cdc?)");
+    player_init();
+    port_init();
+    bottom_init();
+
+    int vb = 0;
+    u64 tick_t0 = svcGetSystemTick();
+    unsigned cpu_ms = 0;
+    while (aptMainLoop()) {
+        hidScanInput();
+        u32 down = hidKeysDown(), held = hidKeysHeld(), up = hidKeysUp();
+        (void)up;
+        if ((held & (KEY_L | KEY_R | KEY_START)) == (KEY_L | KEY_R | KEY_START))
+            break;
+        audio_update();
+        if (++vb < 3) {
+            /* the movie runs at 20 fps: work on every third frame */
+            bottom_input_only(down, held);
+            gspWaitForVBlank();
+            continue;
+        }
+        vb = 0;
+        u64 t0 = svcGetSystemTick();
+
+        GameState gs;
+        port_state(&gs);
+        bool level = gs.scene == SCENE_LEVEL;
+        BottomAction act = bottom_update(down, held, &gs);
+        if (act == BA_QUIT)
+            break;
+        if (!bottom_paused()) {
+            map_keys(held);
+            if (bottom_take_esc())
+                P.keys[27] = true;
+            menu_cursor(down, held, level);
+            /* the bottom screen's copy of the menus, or A on the top screen */
+            float tx, ty;
+            bool touching = bottom_touch_stage(&gs, &tx, &ty);
+            if (touching) {
+                cur_x = tx;
+                cur_y = ty;
+            }
+            bool click = !level && ((held & KEY_A) || touching);
+            player_mouse(cur_x, cur_y, click);
+            touch_was = touching;
+            player_tick();
+        }
+
+        gpu_begin_frame();
+        PortView pv;
+        port_top_view(&pv);
+        gpu_begin_screen(0, pv.widescreen ? g_bgcolor : 0x101010ffu, &pv.view);
+        if (!pv.widescreen) {
+            FlMatrix id = {1, 0, 0, 1, 0, 0};
+            gpu_set_view(&id);
+            gpu_rect(pv.clip_x0, pv.clip_y0, pv.clip_x1, pv.clip_y1, g_bgcolor);
+            gpu_set_view(&pv.view);
+        }
+        port_set_top_filter(true);
+        render_clip(P.root, &M_IDENT);
+        render_set_filter(NULL, NULL);
+        {
+            FlMatrix id = {1, 0, 0, 1, 0, 0};
+            gpu_set_view(&id);
+            if (!pv.widescreen) {
+                /* pillarbox: cover what the movie drew outside the stage */
+                gpu_rect(0, 0, pv.clip_x0, TOP_H, 0x101010ffu);
+                gpu_rect(pv.clip_x1, 0, TOP_W, TOP_H, 0x101010ffu);
+            }
+            if (!level && P.mouse_shown && !bottom_paused())
+                bottom_draw_cursor(pv.view.a * cur_x + pv.view.tx, pv.view.d * cur_y + pv.view.ty);
+            bottom_draw_top_overlay(&gs);
+        }
+        bottom_draw(&gs, cpu_ms);
+        gpu_end_frame();
+
+        cpu_ms = (unsigned)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC);
+        if ((P.frame_counter % 200) == 0) {
+            int nt;
+            unsigned tb;
+            gpu_stats(&nt, &tb);
+            plat_log("frame %lu: %u ms, %d textures, %u KB, linear free %lu KB", (unsigned long)P.frame_counter,
+                     cpu_ms, nt, tb >> 10, (unsigned long)(linearSpaceFree() >> 10));
+        }
+        (void)tick_t0;
+    }
+    audio_exit();
+    gpu_exit();
+    romfsExit();
+    gfxExit();
+    if (log_file)
+        fclose(log_file);
+    return 0;
+}

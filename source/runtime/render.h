@@ -19,6 +19,8 @@ bool plat_in_mask(void);
 typedef bool (*RenderFilter)(void *ctx, Clip *c);
 void render_set_filter(RenderFilter f, void *ctx);
 void render_clip(Clip *c, const FlMatrix *view);
+/* A shape character on its own (icons for the bottom screen). */
+void render_shape(int ch, const FlMatrix *m, const FlCxform *cx);
 
 void text_draw(Clip *c, const FlMatrix *m, const FlCxform *cx);
 Str *text_value(Clip *c);

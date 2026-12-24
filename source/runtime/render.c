@@ -114,3 +114,11 @@ void render_clip(Clip *c, const FlMatrix *view)
     }
     draw(c, &m, &CX_IDENT, 0);
 }
+
+void render_shape(int ch, const FlMatrix *m, const FlCxform *cx)
+{
+    if (ch <= 0 || ch >= g_nchars)
+        return;
+    if (g_chars[ch].kind == CH_SHAPE)
+        draw_shape_index(g_chars[ch].idx, m, cx ? cx : &CX_IDENT);
+}
