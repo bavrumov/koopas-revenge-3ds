@@ -1,6 +1,6 @@
 """instrument_swf.py: a copy of the movie that traces the game's state every frame.
 
-usage: tools/py tools/instrument_swf.py IN.swf OUT.swf LABEL [LABEL...]
+usage: tools/py tools/instrument_swf.py IN.swf OUT.swf [--order] LABEL [LABEL...]
 
 On each labelled root frame (PRACTICE, W1L1, ...) an empty clip is placed
 whose onClipEvent(enterFrame) does
@@ -8,6 +8,11 @@ whose onClipEvent(enterFrame) does
     _root.tk = _root.tk + 1;
     trace("T" + _root.tk + " y " + _root.player._y + " j " + _root.jump._currentframe
           + " lx " + _root.level._x);
+
+With --order it also traces from inside the game, to show the order clips run
+in: every frame of the jump clip (sprite 539) logs "J<frame> y <player._y>",
+and every ground hitbox (the clips inside sprite 475) logs "G<depth> y ..." when
+the koopa's feet touch it.
 
 Run the copy in a reference player (Ruffle) and, recompiled, in this port: both
 execute the same bytecode, so the two traces can be compared tick by tick. The
@@ -59,6 +64,83 @@ def tracer_bytecode():
     return code
 
 
+JUMP_SPRITE = 539
+GROUND_SPRITE = 475
+NOT, IF, CALLMETHOD, GETPROP = b'\x12', b'\x9d', b'\x52', b'\x22'
+
+
+def push_this():
+    return push_str('this') + GETVAR
+
+
+def jump_frame_trace():
+    code = push_str('J') + push_this() + push_str('_currentframe') + GETMEMBER + ADD2
+    code += push_str(' y ') + ADD2 + get_path(('player', '_y')) + ADD2 + TRACE
+    return code + END
+
+
+def ground_trace_bytecode():
+    # if (_root.player.feet.hitTest(this)) trace("G" + this._name + " y " + _root.player._y);
+    body = push_str('G') + push_this() + push_str('_name') + GETMEMBER + ADD2
+    body += push_str(' y ') + ADD2 + get_path(('player', '_y')) + ADD2 + TRACE
+    cond = push_this() + push_int(1) + get_path(('player', 'feet')) + push_str('hitTest') + CALLMETHOD + NOT
+    cond += IF + struct.pack('<H', 2) + struct.pack('<h', len(body))
+    return cond + body + END
+
+
+def _place2_actions_offset(body, ver):
+    """Offset of the clip actions in a PlaceObject2 body (or None)."""
+    sys.path.insert(0, __import__('os').path.dirname(__file__))
+    from swf import Reader
+    r = Reader(body, 0, len(body))
+    fl = r.u8()
+    if not fl & 0x80:
+        return None
+    r.u16()
+    if fl & 2: r.u16()
+    if fl & 4: r.matrix()
+    if fl & 8: r.cxform(True)
+    if fl & 16: r.u16()
+    if fl & 32: r.cstr()
+    if fl & 64: r.u16()
+    return r.p
+
+
+def add_enterframe(body, ver, actions):
+    """A PlaceObject2 body with one more onClipEvent(enterFrame)."""
+    off = _place2_actions_offset(body, ver)
+    if off is None:
+        return body
+    ENTER_FRAME = 0x00000002
+    allf = struct.unpack_from('<I', body, off + 2)[0] | ENTER_FRAME
+    rec = struct.pack('<II', ENTER_FRAME, len(actions)) + actions
+    return body[:off + 2] + struct.pack('<I', allf) + body[off + 6:-4] + rec + body[-4:]
+
+
+def rewrite_sprite(body, ver):
+    """A DefineSprite body with the --order traces added."""
+    sid = struct.unpack_from('<H', body, 0)[0]
+    out = bytearray(body[:4])
+    pos = 4
+    while pos < len(body):
+        hdr = struct.unpack_from('<H', body, pos)[0]
+        code, ln = hdr >> 6, hdr & 0x3f
+        pos += 2
+        if ln == 0x3f:
+            ln = struct.unpack_from('<I', body, pos)[0]
+            pos += 4
+        tb = body[pos:pos + ln]
+        pos += ln
+        if sid == JUMP_SPRITE and code == 1:
+            out += tag(12, jump_frame_trace())
+        if sid == GROUND_SPRITE and code == 26:
+            tb = add_enterframe(tb, ver, ground_trace_bytecode())
+        out += tag(code, tb)
+        if code == 0:
+            break
+    return bytes(out)
+
+
 def tag(code, body):
     if len(body) < 0x3f and code not in (26,):
         return struct.pack('<H', (code << 6) | len(body)) + body
@@ -77,7 +159,10 @@ def tracer_tags():
 
 
 def main():
-    src, dst, labels = sys.argv[1], sys.argv[2], set(sys.argv[3:])
+    args = sys.argv[1:]
+    order = '--order' in args
+    args = [a for a in args if a != '--order']
+    src, dst, labels = args[0], args[1], set(args[2:])
     data = open(src, 'rb').read()
     sig, ver = data[:3], data[3]
     if sig == b'CWS':
@@ -104,6 +189,8 @@ def main():
         tbody = body[pos:pos + ln]
         pos += ln
         raw = body[start:pos]
+        if order and code == 39:
+            raw = tag(39, rewrite_sprite(tbody, ver))
         if code == 43:      # FrameLabel
             frame_tags.append(tbody.split(b'\x00')[0].decode('latin-1'))
         if code == 1:       # ShowFrame: the end of this root frame

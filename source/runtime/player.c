@@ -6,8 +6,8 @@
  * clip decides the jump's height; two wall pieces that both touch the koopa
  * push the level whichever way runs first. Matched tick for tick against
  * Ruffle with tools/instrument_swf.py (docs/reference-traces.md).
- * A sprite's first run queues its load event, later runs enterFrame, then a
- * playing sprite advances a frame (one made this tick waits for the next).
+ * A sprite's load event is queued when it is made; each pass then queues its
+ * enterFrame and advances it a frame (one made this tick waits for the next).
  * The queued actions (frame scripts, clip events, button actions) run after the
  * pass, in order, including those queued while running. */
 #include <math.h>
@@ -62,6 +62,12 @@ static void queue_events(Clip *c, int mask)
         if (e->mask & mask)
             player_queue_script(c, e->script);
     }
+}
+
+void player_clip_made(Clip *c)
+{
+    c->loaded = true;
+    queue_events(c, EV_LOAD);
 }
 
 static void run_sprite(Clip *c)
@@ -275,9 +281,11 @@ void player_init(void)
 
 void player_tick(void)
 {
-    P.frame_counter++;
+    /* input is handled between frames, as in Flash: what a click makes runs
+     * and advances in the frame that follows */
     update_mouse();
     player_run_queue();
+    P.frame_counter++;
     visit_all();
     player_run_queue();
 }

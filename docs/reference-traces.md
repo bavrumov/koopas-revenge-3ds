@@ -14,12 +14,14 @@ Both engines run the same instrumented bytecode, and the two traces are compared
    - Build the host and play the same inputs with `--keys`. The runtime logs `trace` lines through `plat_log`.
    - Key timing: if `T1` is logged with frame counter `c`, Ruffle's `t` corresponds to host `--keys` frame `c - 1 + t`.
 
+Put the tracer on one label per run. If two labelled frames both place it at depth 2000, a goto that steps through both merges the placements. In Ruffle that keeps the first one's place in the execution order, so the tracer samples at a different point than in the port, and the traces disagree even when the game doesn't.
+
 ## Results (2026-12-24, Ruffle nightly 2026-12-24)
 
-- **Execution order:** creation order, newest first. With it, the training level matched Ruffle on every value of all 129 ticks compared.
+All values match on every tick: training level 170/170, Bowser's Castle 1 (W1L1) 133/133. W1L1 covers mid-air re-jumps off ledges and a toad stomp. What it took:
+
+- **Execution order is creation order, newest first.**
   - Ordering by depth leaves jumps 32 px short.
-  - Adding the clips of a sprite's first frame to the list only when that sprite first runs gets wall pushes wrong: on 53 ticks the level moves the wrong way after the koopa touches two walls at once.
-- **Bowser's Castle 1 (W1L1): open divergence.**
-  - The tracer is sampled at a different point in Ruffle's tick here: its values read like end-of-tick state, and the jump frame reads 10 where the port reads 11. With a one-tick shift, scroll matches on 113 of 133 ticks.
-  - Ruffle holds the koopa still for one tick at the top of each fall. With that, its feet catch ledges and re-jump in mid-air, and the port misses those re-jumps.
-  - Likely area: how `prevFrame()` and frame-script order behave in the jump clip's frame 10/11 loop.
+  - Adding the clips of a sprite's first frame to the list only when that sprite first runs gets wall pushes wrong on 53 ticks.
+- **A new sprite's load event is queued as it is made,** even in the middle of the action queue, before its first frame's scripts. Ruffle's `instantiate_child` runs the clip's first frame right away. Before this, the toads lost a step each time they turned around, because turning makes a new walker clip, so the port's koopa missed a stomp.
+- **Mouse input is handled between frames.** Clips a click creates (a level, from the map) run and advance in the next frame, not one frame later.

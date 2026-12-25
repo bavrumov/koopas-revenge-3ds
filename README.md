@@ -56,7 +56,7 @@ Saves and a log are written to `sdmc:/3ds/koopas_revenge_3ds/`.
 | Circle Pad / A (in menus) | Move the cursor and click |
 | L + R + START | Quit to the Homebrew Launcher |
 
-On the world map, L + R is the original game's X + Y cheat.
+On the world map, L + R + SELECT is the original game's X + Y cheat (+100 lives, once).
 
 ## Building
 

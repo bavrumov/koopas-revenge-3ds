@@ -116,8 +116,10 @@ static void map_keys(u32 held)
     P.keys[32] = (held & (KEY_A | KEY_B)) != 0;      /* jump, flutter */
     P.keys[17] = (held & (KEY_X | KEY_Y)) != 0;      /* run, fire */
     P.keys[27] = (held & KEY_SELECT) != 0;           /* the game's quit menu */
-    P.keys[88] = (held & KEY_L) != 0;
-    P.keys[89] = (held & KEY_R) != 0;
+    /* the original's X + Y cheat (+100 lives on the map): L + R + SELECT together,
+     * so it can't fire by accident */
+    const u32 cheat = KEY_L | KEY_R | KEY_SELECT;
+    P.keys[88] = P.keys[89] = (held & cheat) == cheat;
     P.keys[13] = P.keys[32];
 }
 

@@ -210,8 +210,13 @@ static Clip *create_from_op(Clip *p, const FlOp *op, int frame)
     k->ev_first = op->ev_first;
     k->ev_count = op->ev_count;
     kid_insert(p, k);
-    if (t == DO_SPRITE)
+    if (t == DO_SPRITE) {
+        /* as in Flash: a new sprite's load event is queued as it is made, even
+         * mid-action (a goto), before its first frame's scripts. Waiting for the
+         * next pass cost the toads a step each time they turned around. */
+        player_clip_made(k);
         sprite_start(k);
+    }
     else if (t == DO_BUTTON)
         build_button(k);
     return k;

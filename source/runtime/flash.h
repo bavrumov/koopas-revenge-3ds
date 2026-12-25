@@ -325,6 +325,7 @@ void player_init(void);
 void player_tick(void);
 void player_queue_script(Clip *c, int script);
 void player_run_queue(void);
+void player_clip_made(Clip *c);   /* queues a new sprite's load event */
 void player_mouse(float x, float y, bool down);
 void player_stop_sounds(void);
 Clip *player_pick(void);
