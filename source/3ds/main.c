@@ -53,18 +53,47 @@ bool plat_save_read(const char *name, char *buf, size_t cap, size_t *len)
     return true;
 }
 
+/* Writes go through the FS service: the file gets its final size first and the
+ * data in one write. Through stdio, the 139 KB of a savestate took 2 s on an
+ * Old 3DS, the file growing piece by piece. A .tmp is renamed over the old file. */
+static bool fs_write(const char *path, const char *buf, size_t len)
+{
+    FS_Archive sd;
+    if (R_FAILED(FSUSER_OpenArchive(&sd, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, ""))))
+        return false;
+    Handle h;
+    bool ok = false;
+    FSUSER_DeleteFile(sd, fsMakePath(PATH_ASCII, path));
+    if (R_SUCCEEDED(FSUSER_OpenFile(&h, sd, fsMakePath(PATH_ASCII, path), FS_OPEN_WRITE | FS_OPEN_CREATE, 0))) {
+        u32 written = 0;
+        ok = R_SUCCEEDED(FSFILE_SetSize(h, len)) &&
+             R_SUCCEEDED(FSFILE_Write(h, &written, 0, buf, (u32)len, FS_WRITE_FLUSH)) && written == len;
+        FSFILE_Close(h);
+    }
+    FSUSER_CloseArchive(sd);
+    return ok;
+}
+
 void plat_save_write(const char *name, const char *buf, size_t len)
 {
-    char p[256], tmp[260];
-    snprintf(p, sizeof p, SAVE_DIR "/%s", name);
+    /* SAVE_DIR without its "sdmc:" device prefix, for the FS service */
+    const char *dir = strchr(SAVE_DIR, ':') ? strchr(SAVE_DIR, ':') + 1 : SAVE_DIR;
+    char p[256], tmp[260], sp[256];
+    snprintf(p, sizeof p, "%s/%s", dir, name);
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
-    FILE *f = fopen(tmp, "wb");
-    if (!f)
+    snprintf(sp, sizeof sp, SAVE_DIR "/%s", name);
+    u64 t0 = svcGetSystemTick();
+    if (!fs_write(tmp, buf, len)) {
+        plat_log("could not write %s", name);
         return;
-    fwrite(buf, 1, len, f);
-    fclose(f);
-    remove(p);
-    rename(tmp, p);
+    }
+    char stmp[264];
+    snprintf(stmp, sizeof stmp, "%s.tmp", sp);
+    remove(sp);
+    rename(stmp, sp);
+    if (len > 16384)
+        plat_log("wrote %s: %u KB in %u ms", name, (unsigned)(len >> 10),
+                 (unsigned)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC));
 }
 
 /* ------------------------------------------------------------------ screenshots */
