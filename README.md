@@ -9,6 +9,10 @@ its vector art is rasterized into textures, its timelines become C tables, and i
 ActionScript becomes C functions. A small runtime then plays all of that the way
 Flash Player 6 did, drawing on the 3DS GPU at the original 20 fps.
 
+**Status: 1.0, complete.** The whole game plays on hardware at 19–20 fps. Its
+logic matches the original frame for frame: checked against Ruffle on every tick
+of the training level and Bowser's Castle 1 (`docs/reference-traces.md`).
+
 <p align="center">
   <img src="meta/banner.png" alt="banner" width="384">
 </p>
@@ -98,6 +102,11 @@ At run time, `source/runtime/` implements the Flash 6 display list, `gotoAndPlay
 with correct object reuse, SWF 6 value semantics, `hitTest`, buttons, `SharedObject`
 and text fields. `source/3ds/` draws with citro3d, applies Flash colour transforms in
 the texture combiners, uses the stencil buffer for masks, and plays audio with NDSP.
+
+Diagnostics: the log in `sdmc:/3ds/koopas_revenge_3ds/log.txt` notes the frame rate every
+200 frames and any frame over 70 ms, with where the time went. Holding L while the game
+starts first times the upload of the ten largest images. On an Old 3DS, a 2 MB boss
+animation frame takes about 31 ms.
 
 ## Credits
 
