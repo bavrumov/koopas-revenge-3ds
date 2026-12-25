@@ -361,6 +361,7 @@ void vm_CallMethod(Vm *vm);
 void vm_GetProperty(Vm *vm);
 void vm_SetProperty(Vm *vm);
 void vm_Pop(Vm *vm);
+void vm_Trace(Vm *vm);
 void vm_Not(Vm *vm);
 void vm_Equals2(Vm *vm);
 void vm_Less2(Vm *vm);

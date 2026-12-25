@@ -444,6 +444,13 @@ void vm_SetProperty(Vm *vm)
 /* ------------------------------------------------------------------ arithmetic */
 
 void vm_Pop(Vm *vm) { pop(vm); }
+
+/* trace(): to the log (the game has none; instrumented builds use it) */
+void vm_Trace(Vm *vm)
+{
+    Str *s = to_str(pop(vm));
+    plat_log("trace %s", s->s);
+}
 void vm_Not(Vm *vm) { push(vm, v_bool(!to_bool(pop(vm)))); }
 
 void vm_Equals2(Vm *vm)

@@ -132,7 +132,7 @@ class ScriptTable:
                        'GetProperty', 'SetProperty', 'Pop', 'Not', 'Equals2', 'Less2', 'Greater',
                        'Add2', 'Subtract', 'Multiply', 'Divide', 'Modulo', 'Increment',
                        'Decrement', 'ToInteger', 'RandomNumber', 'StopSounds', 'Play', 'Stop',
-                       'NextFrame', 'PrevFrame'):
+                       'NextFrame', 'PrevFrame', 'Trace'):
                 lines.append('    vm_%s(vm);' % n)
             elif n == 'Equals':
                 lines.append('    vm_Equals2(vm);')

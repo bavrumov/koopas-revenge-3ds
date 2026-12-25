@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><title>koopa trace harness</title></head>
+<body style="margin:0;background:#222">
+<div id="c" style="width:550px;height:400px"></div>
+<script>
+window.TR = []; window.LOG = []; window.SCHED = [];
+const KEYS = {32: [' ', 'Space'], 39: ['ArrowRight', 'ArrowRight'], 37: ['ArrowLeft', 'ArrowLeft'], 27: ['Escape', 'Escape']};
+function sendKey(type, k) {
+  const [key, code] = KEYS[k];
+  const ev = new KeyboardEvent(type, {key, code, keyCode: k, which: k, bubbles: true, composed: true, cancelable: true});
+  (window.__pl || document).dispatchEvent(ev);
+}
+function onTrace(s) {
+  const m = /T(\d+) /.exec(s);
+  if (!m) return;
+  const t = +m[1];
+  TR.push(s);
+  for (const e of SCHED)
+    if (e.t === t)
+      setTimeout(() => { (e.down || []).forEach(k => sendKey('keydown', k)); (e.up || []).forEach(k => sendKey('keyup', k)); }, 0);
+}
+for (const f of ['log', 'info', 'debug', 'warn']) {
+  const o = console[f].bind(console);
+  console[f] = (...a) => {
+    const s = a.map(String).join(' ');
+    LOG.push(s);
+    const i = s.search(/T\d+ y /);
+    if (i >= 0) onTrace(s.slice(i));
+    o(...a);
+  };
+}
+window.RufflePlayer = {config: {autoplay: 'on', unmuteOverlay: 'hidden', splashScreen: false, logLevel: 'info', letterbox: 'off'}};
+</script>
+<script src="ruffle.js"></script>
+<script>
+const p = RufflePlayer.newest().createPlayer();
+p.style.width = '550px'; p.style.height = '400px';
+document.getElementById('c').appendChild(p);
+window.__pl = p;
+p.load({url: 'koopa_trace.swf'});
+window.clickStage = function (x, y) {
+  const r = p.getBoundingClientRect();
+  const cx = r.left + x * r.width / 550, cy = r.top + y * r.height / 400;
+  const t = (p.shadowRoot && p.shadowRoot.querySelector('canvas')) || p;
+  for (const type of ['pointermove', 'pointerdown', 'pointerup'])
+    t.dispatchEvent(new PointerEvent(type, {clientX: cx, clientY: cy, bubbles: true, composed: true, pointerId: 1,
+      pointerType: 'mouse', button: 0, buttons: type === 'pointerdown' ? 1 : 0, isPrimary: true}));
+};
+</script></body></html>

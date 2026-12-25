@@ -156,13 +156,10 @@ Clip *clip_new(int type, int ch, Clip *parent)
     c->cx = CX_IDENT;
     c->visible = true;
     c->xscale = c->yscale = 100;
-    /* AVM1's execution list: a clip joins it (newest first) when it is made,
-     * except the first-frame children of a sprite that has not run yet, which
-     * join when that sprite first runs (Flash builds them then); see player.c */
-    if (parent && parent->type == DO_SPRITE && !parent->loaded)
-        c->exec_order = 0;
-    else
-        c->exec_order = ++P.exec_counter;
+    /* AVM1's execution list: a clip joins it when it is made (a sprite's
+     * first-frame children right after the sprite); it runs newest first.
+     * Checked tick by tick against Ruffle, see player.c */
+    c->exec_order = ++P.exec_counter;
     c->born = P.frame_counter;
     if (type == DO_SPRITE) {
         c->spr = &g_sprites[ch ? g_chars[ch].idx : 0];

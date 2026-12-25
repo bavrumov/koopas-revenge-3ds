@@ -1,11 +1,11 @@
 /* player.c: the frame loop.
  *
  * Each tick runs the sprites in AVM1's execution order: newest first, by when
- * each joined the execution list (Clip.exec_order). A sprite's first-frame
- * children join when the sprite itself first runs, as Flash builds them then;
- * so a level's ground pieces run before clips placed after the level on the
- * same root frame. That order is visible to the game: it decides, for one,
- * whether a jump started by the ground's script advances in the same tick.
+ * each was made (Clip.exec_order), not by depth. The game depends on it: the
+ * ground's script starts a jump, and whether it runs before or after the jump
+ * clip decides the jump's height; two wall pieces that both touch the koopa
+ * push the level whichever way runs first. Matched tick for tick against
+ * Ruffle with tools/instrument_swf.py (docs/reference-traces.md).
  * A sprite's first run queues its load event, later runs enterFrame, then a
  * playing sprite advances a frame (one made this tick waits for the next).
  * The queued actions (frame scripts, clip events, button actions) run after the
@@ -68,10 +68,6 @@ static void run_sprite(Clip *c)
 {
     if (!c->loaded) {
         c->loaded = true;
-        /* its first-frame children join the execution list now, in depth order */
-        for (int i = 0; i < c->nkids; i++)
-            if (c->kids[i]->exec_order == 0)
-                c->kids[i]->exec_order = ++P.exec_counter;
         queue_events(c, EV_LOAD);
     } else {
         queue_events(c, EV_ENTERFRAME);
@@ -142,8 +138,8 @@ static bool any_new(Clip *c)
 static void visit_all(void)
 {
     run_pass(false);
-    /* sprites that joined during the pass (children built by a first run, or
-     * placed by a frame advance) get their load event in this tick too */
+    /* sprites made during the pass (placed by a frame advance) get their load
+     * event in this tick too */
     for (int guard = 0; guard < 32 && any_new(P.root); guard++)
         run_pass(true);
 }
