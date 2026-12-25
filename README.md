@@ -42,6 +42,15 @@ Scan this with FBI (*Remote Install → Scan QR Code*) to download and install t
 
 Or download `koopas_revenge_3ds.cia` from the [releases](../../releases) page and install it with FBI.
 
+The QR code links to the latest release, so scanning it again always gets the newest version.
+FBI downloads without signing in to GitHub, so this only works while the repository is public.
+For a private copy, put the `.cia` in `/cias/` on the SD card and install it from FBI's *SD* browser.
+
+**Updating:** an installed `.cia` doesn't update itself. Install the new one over it, either by scanning
+the QR code again or from `/cias/`. It has the same title ID, so it replaces the old version.
+Saves live in `sdmc:/3ds/koopas_revenge_3ds/`, so updating keeps them, and the `.3dsx` and the
+`.cia` share them.
+
 ### `.3dsx` (Homebrew Launcher)
 
 Copy `koopas_revenge_3ds.3dsx` to `/3ds/` on your SD card and start it from the Homebrew Launcher.
