@@ -171,6 +171,9 @@ int main(void)
     }
     bool snd = audio_init();
     plat_log("sound %s", snd ? "on" : "off (no /3ds/dspfirm.cdc?)");
+    hidScanInput();
+    if (hidKeysHeld() & KEY_L)
+        gpu_bench();
     player_init();
     port_init();
     bottom_init();
@@ -196,6 +199,7 @@ int main(void)
         }
         vb = 0;
         u64 t0 = svcGetSystemTick();
+        unsigned script_ms = 0;
 
         GameState gs;
         port_state(&gs);
@@ -220,7 +224,9 @@ int main(void)
             bool click = !level && ((held & KEY_A) || touching);
             player_mouse(cur_x, cur_y, click);
             touch_was = touching;
+            u64 ts = svcGetSystemTick();
             player_tick();
+            script_ms = (unsigned)((svcGetSystemTick() - ts) / CPU_TICKS_PER_MSEC);
         }
 
         gpu_begin_frame();
@@ -253,6 +259,14 @@ int main(void)
 
         u64 now = svcGetSystemTick();
         cpu_ms = (unsigned)((now - t0) / CPU_TICKS_PER_MSEC);
+        {
+            /* a frame over 70 ms (the budget is 50): say where the time went */
+            unsigned ub, inf, sw;
+            gpu_upload_stats(&ub, &inf, &sw);
+            if (cpu_ms > 70)
+                plat_log("slow frame %lu: %u ms; scripts %u ms, uploads %u KB (inflate %u ms, swizzle %u ms), root frame %d",
+                         (unsigned long)P.frame_counter, cpu_ms, script_ms, ub >> 10, inf, sw, P.root->frame);
+        }
         fps_ticks++;
         if (now - fps_t0 >= (u64)SYSCLOCK_ARM11) {
             fps = fps_ticks * (float)SYSCLOCK_ARM11 / (float)(now - fps_t0);

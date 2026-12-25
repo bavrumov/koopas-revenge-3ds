@@ -18,5 +18,8 @@ void gpu_rect(float x0, float y0, float x1, float y1, uint32_t rgba);
 /* Textures loaded this run, their memory, frames drawn. */
 void gpu_stats(int *ntex, unsigned *bytes);
 void gpu_trim(void);
+/* bytes uploaded since the last call, and the time spent (resets) */
+void gpu_upload_stats(unsigned *bytes, unsigned *inflate_ms, unsigned *swizzle_ms);
+void gpu_bench(void);
 
 #endif

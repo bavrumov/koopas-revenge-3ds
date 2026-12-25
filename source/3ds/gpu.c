@@ -96,6 +96,19 @@ static inline unsigned morton(unsigned x, unsigned y)
     return (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
 }
 
+/* what uploads cost this frame: bytes, and ticks spent inflating and swizzling */
+static unsigned up_bytes;
+static u64 up_inflate, up_swizzle;
+
+void gpu_upload_stats(unsigned *bytes, unsigned *inflate_ms, unsigned *swizzle_ms)
+{
+    *bytes = up_bytes;
+    *inflate_ms = (unsigned)(up_inflate / CPU_TICKS_PER_MSEC);
+    *swizzle_ms = (unsigned)(up_swizzle / CPU_TICKS_PER_MSEC);
+    up_bytes = 0;
+    up_inflate = up_swizzle = 0;
+}
+
 static C3D_Tex *get_tex(int img)
 {
     TexEnt *t = &texes[img];
@@ -113,11 +126,14 @@ static C3D_Tex *get_tex(int img)
         return NULL;
     }
     evict(bytes);
+    u64 t0 = svcGetSystemTick();
     uint8_t *rgba = malloc((size_t)im->w * im->h * 4);
     if (!rgba || !pak_image(img, rgba)) {
         free(rgba);
         return NULL;
     }
+    u64 t1 = svcGetSystemTick();
+    up_inflate += t1 - t0;
     if (!C3D_TexInit(&t->tex, (u16)w2, (u16)h2, GPU_RGBA8)) {
         /* linear memory is short: drop everything not drawn this frame and retry */
         unsigned keep = tex_bytes;
@@ -147,6 +163,8 @@ static C3D_Tex *get_tex(int img)
     }
     free(rgba);
     C3D_TexFlush(&t->tex);
+    up_swizzle += svcGetSystemTick() - t1;
+    up_bytes += bytes;
     C3D_TexSetFilter(&t->tex, GPU_LINEAR, GPU_LINEAR);
     C3D_TexSetWrap(&t->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     t->loaded = true;
@@ -155,6 +173,47 @@ static C3D_Tex *get_tex(int img)
     t->h2 = (uint16_t)h2;
     tex_bytes += bytes;
     return &t->tex;
+}
+
+/* Hold L at launch: time the upload of the largest images (the boss art) and
+ * log each, so upload cost can be measured without reaching those levels. */
+void gpu_bench(void)
+{
+    plat_log("upload benchmark: the 10 largest images");
+    bool used[4096] = {0};
+    for (int k = 0; k < 10; k++) {
+        int best = -1;
+        unsigned bb = 0;
+        for (int i = 0; i < g_nimages && i < 4096; i++) {
+            unsigned b = pow2(g_images[i].w) * pow2(g_images[i].h) * 4;
+            if (!used[i] && b > bb && g_images[i].w <= 1024 && g_images[i].h <= 1024) {
+                bb = b;
+                best = i;
+            }
+        }
+        if (best < 0)
+            break;
+        used[best] = true;
+        TexEnt *t = &texes[best];
+        if (t->loaded) {
+            C3D_TexDelete(&t->tex);
+            t->loaded = false;
+            tex_bytes -= t->bytes;
+        }
+        unsigned b, inf, sw;
+        gpu_upload_stats(&b, &inf, &sw);
+        u64 t0 = svcGetSystemTick();
+        get_tex(best);
+        unsigned all = (unsigned)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC);
+        gpu_upload_stats(&b, &inf, &sw);
+        plat_log("  image %d (%ux%u, %u KB texture): %u ms (inflate %u, swizzle %u)", best, g_images[best].w,
+                 g_images[best].h, b >> 10, all, inf, sw);
+        if (t->loaded) {
+            C3D_TexDelete(&t->tex);
+            t->loaded = false;
+            tex_bytes -= t->bytes;
+        }
+    }
 }
 
 void gpu_stats(int *ntex, unsigned *bytes)

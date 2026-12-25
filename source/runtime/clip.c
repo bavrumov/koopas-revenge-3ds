@@ -222,6 +222,19 @@ static Clip *create_from_op(Clip *p, const FlOp *op, int frame)
     return k;
 }
 
+#ifdef KOOPA_HOST
+/* the Mac build's probes: put a character on a clip, as a timeline would */
+Clip *clip_host_place(Clip *p, int ch, int depth)
+{
+    FlOp op;
+    memset(&op, 0, sizeof op);
+    op.ch = (uint16_t)ch;
+    op.depth = (uint16_t)depth;
+    op.flags = PF_CHAR;
+    return create_from_op(p, &op, p->frame);
+}
+#endif
+
 static void apply_move(Clip *k, const FlOp *op)
 {
     if ((op->flags & PF_CHAR) && op->ch != k->ch) {

@@ -12,6 +12,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -118,9 +119,59 @@ void plat_mask_pop(void)
         free(masks[--nmask]);
 }
 
+/* KOOPA_TEXSTAT: count the textures a frame draws, at the size the 3DS
+ * uploads them (power-of-two sides, RGBA8), without rasterizing */
+static bool tex_count_only;
+/* the 3DS texture cache, simulated: same budget, least recently used goes first */
+#define SIM_BUDGET (20ul << 20)
+static uint8_t *sim_loaded;
+static uint32_t *sim_last;
+static unsigned long sim_bytes, sim_frame_up, sim_up_max, sim_up_total;
+static int sim_up_frames, sim_up_max_f;
+static uint32_t *tex_seen;      /* frame number each image was last counted in */
+static uint32_t tex_frame;
+static unsigned long tex_frame_bytes;
+static int tex_frame_n;
+
+static unsigned pow2u(unsigned v)
+{
+    unsigned p = 8;
+    while (p < v)
+        p <<= 1;
+    return p;
+}
+
 void plat_draw_image(int img, float u0, float v0, float u1, float v1, const FlMatrix *m, const FlCxform *cx)
 {
     const FlImage *im = &g_images[img];
+    if (tex_count_only) {
+        unsigned long b = (unsigned long)pow2u(im->w) * pow2u(im->h) * 4;
+        if (tex_seen[img] != tex_frame) {
+            tex_seen[img] = tex_frame;
+            tex_frame_bytes += b;
+            tex_frame_n++;
+        }
+        sim_last[img] = tex_frame;
+        if (!sim_loaded[img]) {
+            while (sim_bytes + b > SIM_BUDGET) {
+                int best = -1;
+                uint32_t oldest = tex_frame;
+                for (int i = 0; i < g_nimages; i++)
+                    if (sim_loaded[i] && sim_last[i] < oldest) {
+                        oldest = sim_last[i];
+                        best = i;
+                    }
+                if (best < 0)
+                    break;
+                sim_loaded[best] = 0;
+                sim_bytes -= (unsigned long)pow2u(g_images[best].w) * pow2u(g_images[best].h) * 4;
+            }
+            sim_loaded[img] = 1;
+            sim_bytes += b;
+            sim_frame_up += b;
+        }
+        return;
+    }
     uint8_t *px = image(img);
     FlMatrix M;
     mat_mul(m, &view, &M);
@@ -305,6 +356,111 @@ static bool click_at(const char *spec, int frame, float *x, float *y)
     return false;
 }
 
+/* KOOPA_REACH: every texture the scene on screen could ever draw. Starts from
+ * the characters of the live clips and expands each through all frames of its
+ * sprite, every button state and every morph state (texts use the font atlases,
+ * counted once). Clips made with attachMovie are not followed. */
+static uint8_t *reach_ch, *reach_img;
+
+static void reach_char(int ch)
+{
+    if (ch <= 0 || ch >= g_nchars || reach_ch[ch])
+        return;
+    reach_ch[ch] = 1;
+    const FlChar *c = &g_chars[ch];
+    if (c->kind == CH_SHAPE) {
+        const FlShape *s = &g_shapes[c->idx];
+        for (int i = 0; i < s->img_count; i++)
+            reach_img[s->img_first + i] = 1;
+    } else if (c->kind == CH_MORPH) {
+        const FlMorph *mo = &g_morphs[c->idx];
+        for (int i = 0; i < mo->st_count; i++) {
+            const FlShape *s = &g_shapes[g_morph_states[mo->st_first + i].shape];
+            for (int j = 0; j < s->img_count; j++)
+                reach_img[s->img_first + j] = 1;
+        }
+    } else if (c->kind == CH_SPRITE) {
+        const FlSprite *sp = &g_sprites[c->idx];
+        for (int f = 0; f < sp->nframes; f++) {
+            const FlFrame *fr = &g_frames[sp->frame_first + f];
+            for (uint32_t i = 0; i < fr->op_count; i++) {
+                const FlOp *op = &g_ops[fr->op_first + i];
+                if (op->flags & PF_CHAR)
+                    reach_char(op->ch);
+            }
+        }
+    } else if (c->kind == CH_BUTTON) {
+        const FlButton *b = &g_buttons[c->idx];
+        for (int i = 0; i < b->rec_count; i++)
+            reach_char(g_button_recs[b->rec_first + i].ch);
+    }
+}
+
+/* bytes of every texture a character reaches (for the biggest-sprite report) */
+static unsigned long char_bytes(int ch, int *nimg, int *nfr)
+{
+    uint8_t *sv_ch = reach_ch, *sv_img = reach_img;
+    reach_ch = calloc(g_nchars, 1);
+    reach_img = calloc(g_nimages, 1);
+    reach_char(ch);
+    unsigned long b = 0;
+    int n = 0;
+    for (int i = 0; i < g_nimages; i++)
+        if (reach_img[i]) {
+            b += (unsigned long)pow2u(g_images[i].w) * pow2u(g_images[i].h) * 4;
+            n++;
+        }
+    free(reach_ch);
+    free(reach_img);
+    reach_ch = sv_ch;
+    reach_img = sv_img;
+    *nimg = n;
+    *nfr = g_chars[ch].kind == CH_SPRITE ? g_sprites[g_chars[ch].idx].nframes : 1;
+    return b;
+}
+
+static void reach_clip(Clip *c)
+{
+    reach_char(c->ch);
+    for (int i = 0; i < c->nkids; i++)
+        reach_clip(c->kids[i]);
+}
+
+static void reach_report(const char *what)
+{
+    reach_ch = calloc(g_nchars, 1);
+    reach_img = calloc(g_nimages, 1);
+    for (int i = 0; i < P.root->nkids; i++)
+        reach_clip(P.root->kids[i]);
+    unsigned long bytes = 0, big = 0;
+    int n = 0, bigi = -1;
+    for (int i = 0; i < g_nimages; i++)
+        if (reach_img[i]) {
+            unsigned long b = (unsigned long)pow2u(g_images[i].w) * pow2u(g_images[i].h) * 4;
+            bytes += b;
+            n++;
+            if (b > big) {
+                big = b;
+                bigi = i;
+            }
+        }
+    fprintf(stderr, "reach %s: %d textures, %lu KB; largest image %d (%ux%u)\n", what, n, bytes >> 10, bigi,
+            bigi >= 0 ? g_images[bigi].w : 0, bigi >= 0 ? g_images[bigi].h : 0);
+    if (getenv("KOOPA_REACH_TOP")) {
+        /* sprites over 2 MB that no bigger sprite already holds */
+        for (int ch = 1; ch < g_nchars; ch++) {
+            if (!reach_ch[ch] || g_chars[ch].kind != CH_SPRITE)
+                continue;
+            int ni, nf;
+            unsigned long b = char_bytes(ch, &ni, &nf);
+            if (b > (2u << 20))
+                fprintf(stderr, "   sprite %d: %d frames, %d textures, %lu KB\n", ch, nf, ni, b >> 10);
+        }
+    }
+    free(reach_ch);
+    free(reach_img);
+}
+
 int main(int argc, char **argv)
 {
     int frames = 100, every = 0;
@@ -353,7 +509,37 @@ int main(int argc, char **argv)
             player_mouse(P.mouse_x, P.mouse_y, false);
             mouse_down = false;
         }
+        struct timespec t0, t1;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        if (getenv("KOOPA_ANIM")) {
+            /* play one character on its own, over the title, every frame of it */
+            static Clip *anim;
+            Clip *clip_host_place(Clip *p, int ch, int depth);
+            if (f == 5)
+                anim = clip_host_place(P.root, atoi(getenv("KOOPA_ANIM")), 30000);
+            else if (anim && f > 5 && anim->type == DO_SPRITE && getenv("KOOPA_ANIM_SEQ"))
+                clip_goto(anim, (f - 6) % anim->nframes + 1, false);   /* every frame in order */
+            else if (anim && f > 5 && anim->type == DO_SPRITE && !anim->playing && anim->frame < anim->nframes)
+                clip_goto(anim, anim->frame + 1, true);
+            if (anim && f % 50 == 0)
+                fprintf(stderr, "anim f%d: alive %d frame %d/%d playing %d kids %d parent-is-root %d\n", f, anim->alive,
+                        anim->frame, anim->nframes, anim->playing, anim->nkids, anim->parent == P.root);
+        }
         player_tick();
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        if (getenv("KOOPA_REACH") && atoi(getenv("KOOPA_REACH")) == f)
+            reach_report(go ? strchr(go, ':') + 1 : "root");
+        {
+            static double tick_sum, tick_max;
+            double us = (t1.tv_sec - t0.tv_sec) * 1e6 + (t1.tv_nsec - t0.tv_nsec) / 1e3;
+            if (f > 5) {
+                tick_sum += us;
+                if (us > tick_max)
+                    tick_max = us;
+            }
+            if (f == frames && getenv("KOOPA_TEXSTAT"))
+                fprintf(stderr, "ticks avg %.0f us max %.0f us\n", tick_sum / (frames - 5), tick_max);
+        }
         {
             static int last_root = -1;
             if (P.root->frame != last_root) {
@@ -385,6 +571,45 @@ int main(int argc, char **argv)
                 fprintf(stderr, "t%d player y %.1f frame %d  jump %d%s  level x %.1f  keys%s%s\n", f, pl->m.ty, pl->frame,
                         jp ? jp->frame : -1, jp && jp->playing ? "p" : "s", lv ? lv->m.tx : 0,
                         P.keys[39] ? " R" : "", P.keys[32] ? " J" : "");
+        }
+        if (getenv("KOOPA_TEXSTAT")) {
+            /* the working set of this frame, and the script time of the tick */
+            static unsigned long peak;
+            static int peak_f;
+            if (!tex_seen) {
+                tex_seen = calloc(g_nimages, sizeof *tex_seen);
+                sim_loaded = calloc(g_nimages, 1);
+                sim_last = calloc(g_nimages, sizeof *sim_last);
+            }
+            sim_frame_up = 0;
+            tex_frame = (uint32_t)f;
+            tex_frame_bytes = 0;
+            tex_frame_n = 0;
+            tex_count_only = true;
+            PortView pv;
+            port_top_view(&pv);
+            view = pv.view;
+            port_set_top_filter(true);
+            render_clip(P.root, &M_IDENT);
+            render_set_filter(NULL, NULL);
+            tex_count_only = false;
+            if (f > 50) {
+                /* after the start-up loads: what the 3DS uploads in a frame */
+                if (sim_frame_up > sim_up_max) {
+                    sim_up_max = sim_frame_up;
+                    sim_up_max_f = f;
+                }
+                if (sim_frame_up >= (512u << 10))
+                    sim_up_frames++;
+                sim_up_total += sim_frame_up;
+            }
+            if (tex_frame_bytes > peak) {
+                peak = tex_frame_bytes;
+                peak_f = f;
+            }
+            if (f == frames)
+                fprintf(stderr, "texstat peak %lu KB at f%d; uploads after f50: %lu KB, max %lu KB in f%d, %d frames over 512 KB\n",
+                        peak >> 10, peak_f, sim_up_total >> 10, sim_up_max >> 10, sim_up_max_f, sim_up_frames);
         }
         if (dump && (every ? f % every == 0 : f == frames)) {
             PortView pv;
