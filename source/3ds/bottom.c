@@ -4,7 +4,11 @@
  *   world map a level list (locked levels greyed, as on the map), Save / Load
  *   in a level the game's status: lives, coins, babies, shell, the level's name
  *             and how far through it the koopa is
- *   paused    (START) resume, music, the game's own quit menu, exit
+ *   paused    (START) resume, save / load state, music, the game's own quit
+ *             menu, exit
+ *
+ * Save / load state is the port's suspend: one slot, anywhere in the game
+ * (state.c). It leaves the game's own three save slots alone.
  */
 #include <3ds.h>
 #include <math.h>
@@ -53,8 +57,26 @@ static bool in_rect(const Rect *r, int x, int y)
     return x >= r->x0 && x < r->x1 && y >= r->y0 && y < r->y1;
 }
 
+/* the suspend slot: what it holds, and a message on the top screen */
+#define STATE_FILE "suspend.state"
+#define STATE_INFO "suspend.txt"
+static char state_info[64];     /* "" when there is no state */
+static char toast[64];
+static int toast_left;          /* top-screen frames left to show it */
+
+static void show_toast(const char *msg)
+{
+    snprintf(toast, sizeof toast, "%s", msg);
+    toast_left = 40;    /* game frames: two seconds */
+}
+
 void bottom_init(void)
 {
+    size_t len = 0;
+    if (plat_save_read(STATE_INFO, state_info, sizeof state_info - 1, &len))
+        state_info[len] = 0;
+    else
+        state_info[0] = 0;
 }
 
 bool bottom_paused(void) { return paused; }
@@ -172,9 +194,10 @@ bool bottom_touch_stage(const GameState *gs, float *x, float *y)
 
 /* ------------------------------------------------------------------ update */
 
-enum { PM_RESUME, PM_MUSIC, PM_QUITLEVEL, PM_EXIT, PM_COUNT };
+enum { PM_RESUME, PM_SAVESTATE, PM_LOADSTATE, PM_MUSIC, PM_QUITLEVEL, PM_EXIT, PM_COUNT };
 static const Rect PAUSE_ITEMS[PM_COUNT] = {
-    {40, 50, 280, 86}, {40, 94, 280, 130}, {40, 138, 280, 174}, {40, 182, 280, 218},
+    {40, 28, 280, 56}, {40, 60, 280, 88}, {40, 92, 280, 120},
+    {40, 124, 280, 152}, {40, 156, 280, 184}, {40, 188, 280, 216},
 };
 
 static Rect level_rect(int i)
@@ -225,6 +248,32 @@ BottomAction bottom_update(uint32_t down, uint32_t held, const GameState *gs)
         case PM_RESUME:
             paused = false;
             break;
+        case PM_SAVESTATE: {
+            int loops, si = audio_music(&loops);
+            if (state_save(STATE_FILE, si, loops)) {
+                const char *where = gs->scene == SCENE_LEVEL ? level_name(gs->label) : gs->label[0] ? gs->label : "menu";
+                snprintf(state_info, sizeof state_info, "%s, %d lives", where, gs->lives);
+                plat_save_write(STATE_INFO, state_info, strlen(state_info));
+                show_toast("State saved");
+            } else {
+                show_toast("Could not save the state");
+            }
+            paused = false;
+            break;
+        }
+        case PM_LOADSTATE: {
+            int32_t si, loops;
+            if (!state_info[0])
+                show_toast("No saved state yet");
+            else if (state_load(STATE_FILE, &si, &loops)) {
+                audio_music_restart(si, loops);
+                show_toast("State loaded");
+            } else {
+                show_toast("This state can't be loaded (an older version?)");
+            }
+            paused = false;
+            break;
+        }
         case PM_MUSIC: {
             Value *mv = props_get(&P.root->vars, str_c("musicon"));
             bool on = !(mv && to_bool(*mv));
@@ -368,11 +417,15 @@ static void draw_pause(void)
     header("Paused");
     Value *mv = props_get(&P.root->vars, str_c("musicon"));
     bool music = mv && to_bool(*mv);
-    const char *labels[PM_COUNT] = {"Resume", music ? "Music: On" : "Music: Off", "Quit level (game menu)", "Exit to HOME Menu"};
+    char load_label[96];
+    snprintf(load_label, sizeof load_label, state_info[0] ? "Load state: %s" : "Load state (none)", state_info);
+    const char *labels[PM_COUNT] = {"Resume", "Save state", load_label, music ? "Music: On" : "Music: Off",
+                                    "Quit level (game menu)", "Exit to HOME Menu"};
     for (int i = 0; i < PM_COUNT; i++) {
         const Rect *r = &PAUSE_ITEMS[i];
         panel(r, i == pause_sel ? C_PANEL_HI : C_PANEL);
-        text_center((r->x0 + r->x1) / 2, r->y0 + 10, 13, C_TEXT, labels[i], true);
+        text_center((r->x0 + r->x1) / 2, r->y0 + 8, 12, i == PM_LOADSTATE && !state_info[0] ? C_DIM : C_TEXT,
+                    labels[i], true);
     }
     text_center(BW / 2, 224, 10, C_DIM, "A choose   B resume   Y screenshot", false);
 }
@@ -417,6 +470,13 @@ void bottom_draw_cursor(float x, float y)
 void bottom_draw_top_overlay(const GameState *gs)
 {
     (void)gs;
+    if (toast_left > 0) {
+        toast_left--;
+        float w = text_width(FONT_SANS, true, 14, toast);
+        float x = (TOP_W - w) / 2;
+        gpu_rect(x - 10, 8, x + w + 10, 30, 0x000000c0u);
+        text_line(FONT_SANS, true, 14, x, 12, 0xffffffffu, toast, &ID);
+    }
     if (paused) {
         gpu_rect(0, 0, TOP_W, TOP_H, 0x00000080u);
         float w = text_width(FONT_SANS, true, 22, "PAUSED");

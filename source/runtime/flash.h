@@ -326,6 +326,12 @@ void player_tick(void);
 void player_queue_script(Clip *c, int script);
 void player_run_queue(void);
 void player_clip_made(Clip *c);   /* queues a new sprite's load event */
+void player_state_reset(void);    /* forget input and queue state (a state was loaded) */
+
+/* savestates (state.c), between ticks. extra0/1 carry the platform's own state
+ * (the 3DS: which music plays). */
+bool state_save(const char *name, int32_t extra0, int32_t extra1);
+bool state_load(const char *name, int32_t *extra0, int32_t *extra1);
 void player_mouse(float x, float y, bool down);
 void player_stop_sounds(void);
 Clip *player_pick(void);

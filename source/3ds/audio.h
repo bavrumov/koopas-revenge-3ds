@@ -8,5 +8,8 @@ void audio_exit(void);
 void audio_update(void);
 void audio_set_music(bool on);
 bool audio_ok(void);
+/* the music playing (sound index, -1 none) and its loop count; restart one */
+int audio_music(int *loops);
+void audio_music_restart(int si, int loops);
 
 #endif

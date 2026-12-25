@@ -465,6 +465,7 @@ int main(int argc, char **argv)
 {
     int frames = 100, every = 0;
     const char *dump = NULL, *keys = "", *clicks = "", *romfs = "romfs", *go = NULL;
+    const char *save_state = NULL, *load_state = NULL;   /* F:NAME */
     bool stage = false;
     float scale = 0.6f;
     for (int i = 1; i < argc; i++) {
@@ -475,6 +476,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--click") && i + 1 < argc) clicks = argv[++i];
         else if (!strcmp(argv[i], "--romfs") && i + 1 < argc) romfs = argv[++i];
         else if (!strcmp(argv[i], "--goto") && i + 1 < argc) go = argv[++i];
+        else if (!strcmp(argv[i], "--save-state") && i + 1 < argc) save_state = argv[++i];
+        else if (!strcmp(argv[i], "--load-state") && i + 1 < argc) load_state = argv[++i];
         else if (!strcmp(argv[i], "--stage")) stage = true;
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = (float)atof(argv[++i]);
         else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
@@ -509,6 +512,12 @@ int main(int argc, char **argv)
             player_mouse(P.mouse_x, P.mouse_y, false);
             mouse_down = false;
         }
+        if (load_state && atoi(load_state) == f) {
+            /* before this frame's tick, as the 3DS loads between ticks */
+            int32_t a, b;
+            if (!state_load(strchr(load_state, ':') + 1, &a, &b))
+                fprintf(stderr, "f%d: state did not load\n", f);
+        }
         struct timespec t0, t1;
         clock_gettime(CLOCK_MONOTONIC, &t0);
         if (getenv("KOOPA_ANIM")) {
@@ -527,6 +536,8 @@ int main(int argc, char **argv)
         }
         player_tick();
         clock_gettime(CLOCK_MONOTONIC, &t1);
+        if (save_state && atoi(save_state) == f)
+            state_save(strchr(save_state, ':') + 1, -1, 0);
         if (getenv("KOOPA_REACH") && atoi(getenv("KOOPA_REACH")) == f)
             reach_report(go ? strchr(go, ':') + 1 : "root");
         {

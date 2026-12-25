@@ -25,8 +25,9 @@ of the training level and Bowser's Castle 1 (`docs/reference-traces.md`).
   - in levels: lives, coins, babies, your shell and a progress bar
   - on the world map: a touch list of every level (locked ones greyed out, as on the map) and Save / Load
   - in menus: a touch copy of the screen, so you can tap the buttons
-  - START pauses: resume, music on/off, the game's own quit menu, exit
+  - START pauses: resume, save / load state, music on/off, the game's own quit menu, exit
 - The game's three save slots, kept on the SD card
+- **Save state (suspend), new in this port.** One slot, anywhere, even mid-level: START → Save state, and Load state later, also after restarting the game. It never touches the game's own save slots.
 - Runs on Old and New 3DS
 
 ## Install

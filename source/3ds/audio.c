@@ -199,6 +199,19 @@ void plat_sound_stop_all(void)
     }
 }
 
+int audio_music(int *loops)
+{
+    *loops = music_loops;
+    return music_vorb ? music_sound : -1;
+}
+
+void audio_music_restart(int si, int loops)
+{
+    music_stop();
+    if (si >= 0 && g_sounds[si].music)   /* si comes from this build: the state checks it */
+        music_start(si, loops);
+}
+
 void audio_set_music(bool on)
 {
     music_on = on;

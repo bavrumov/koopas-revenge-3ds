@@ -294,3 +294,10 @@ void player_stop_sounds(void)
 {
     plat_sound_stop_all();
 }
+
+void player_state_reset(void)
+{
+    qhead = qtail = 0;
+    hover = v_undef();
+    was_down = false;
+}
