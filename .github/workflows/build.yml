@@ -14,10 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # makerom 0.19's Linux build needs glibc 2.38; the devkitPro container
+      # (Debian) has 2.36. 0.18.4 runs there.
       - name: Install makerom and bannertool
         run: |
           apt-get update -qq && apt-get install -y -qq unzip curl >/dev/null
-          curl -sSL -o makerom.zip https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-ubuntu_x86_64.zip
+          curl -sSL -o makerom.zip https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip
           curl -sSL -o bannertool.zip https://github.com/Epicpkmn11/bannertool/releases/download/v1.2.2/bannertool.zip
           unzip -oq makerom.zip -d /usr/local/bin
           unzip -oq bannertool.zip 'linux-x86_64/bannertool' -d bt
