@@ -17,6 +17,7 @@ from shapes import render, to_rgba_bytes  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KOOPA = 58      # the koopa on the title screen
+LOGO = 60       # the title screen's "A Koopa's Revenge" logo
 
 
 def shape_image(swf, cid, k):
@@ -42,6 +43,38 @@ def fit(im, size, pad):
     return out
 
 
+def split_words(im):
+    """Cut the one-line logo at its widest empty column: "A Koopa's" | "Revenge"."""
+    a = im.split()[3]
+    w, h = im.size
+    used = [a.crop((x, 0, x + 1, h)).getbbox() is not None for x in range(w)]
+    best, x = (0, 0, 0), 0
+    while x < w:
+        if used[x]:
+            x += 1
+            continue
+        s = x
+        while x < w and not used[x]:
+            x += 1
+        if s > 0 and x < w and x - s > best[0]:
+            best = (x - s, s, x)
+    _, s, e = best
+    left, right = im.crop((0, 0, s, h)), im.crop((e, 0, w, h))
+    return left.crop(left.getbbox()), right.crop(right.getbbox())
+
+
+def title_image(swf, width):
+    """The logo as two lines, each scaled to fill width."""
+    top, bottom = split_words(shape_image(swf, LOGO, 2.0))
+    top = top.resize((width, round(top.height * width / top.width)), Image.LANCZOS)
+    bottom = bottom.resize((width, round(bottom.height * width / bottom.width)), Image.LANCZOS)
+    gap = 6
+    out = Image.new('RGBA', (width, top.height + gap + bottom.height), (0, 0, 0, 0))
+    out.alpha_composite(top, ((width - top.width) // 2, 0))
+    out.alpha_composite(bottom, ((width - bottom.width) // 2, top.height + gap))
+    return out
+
+
 def main():
     swf = SWF(sys.argv[1])
     meta = os.path.join(ROOT, 'meta')
@@ -53,10 +86,7 @@ def main():
 
     banner = Image.new('RGBA', (256, 128), (0, 0, 0, 0))
     banner.alpha_composite(fit(koopa, (110, 128), 4), (146, 0))
-    title = os.path.join(ROOT, 'meta', 'banner_title.png')
-    if os.path.exists(title):
-        t = Image.open(title).convert('RGBA')
-        banner.alpha_composite(fit(t, (160, 128), 4), (0, 0))
+    banner.alpha_composite(fit(title_image(swf, 150), (152, 128), 4), (0, 0))
     banner.save(os.path.join(meta, 'banner.png'))
 
     ogg_idx = os.path.join(ROOT, 'romfs', 'sounds.idx')
