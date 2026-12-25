@@ -9,7 +9,7 @@ its vector art is rasterized into textures, its timelines become C tables, and i
 ActionScript becomes C functions. A small runtime then plays all of that the way
 Flash Player 6 did, drawing on the 3DS GPU at the original 20 fps.
 
-**Status: 1.0, complete.** The whole game plays on hardware at 19–20 fps. Its
+**Status: 1.1, complete; 1.1 adds save states.** The whole game plays on hardware at 19–20 fps. Its
 logic matches the original frame for frame: checked against Ruffle on every tick
 of the training level and Bowser's Castle 1 (`docs/reference-traces.md`).
 
