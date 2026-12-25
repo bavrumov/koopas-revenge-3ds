@@ -150,6 +150,9 @@ int main(void)
     romfsInit();
     mkdir("sdmc:/3ds", 0777);
     mkdir(SAVE_DIR, 0777);
+    /* keep the previous run's log: reopening the game must not lose it */
+    remove(SAVE_DIR "/log.prev.txt");
+    rename(SAVE_DIR "/log.txt", SAVE_DIR "/log.prev.txt");
     log_file = fopen(SAVE_DIR "/log.txt", "w");
     plat_log("A Koopa's Revenge 3DS " APP_VERSION " (" BUILD_COMMIT ")");
     gpu_init();
