@@ -377,7 +377,7 @@ void plat_draw_image(int img, float u0, float v0, float u1, float v1, const FlMa
      * the sky flickered through as lines. Each such edge reaches half a pixel
      * further, into the copied pixels: neighbours overlap instead. */
     const FlImage *im = &g_images[img];
-    if (im->in_l | im->in_t | im->in_r | im->in_b) {
+    if (im->in_l > 0 || im->in_t > 0 || im->in_r > 0 || im->in_b > 0) {
         float su = sqrtf(M.a * M.a + M.b * M.b), sv = sqrtf(M.c * M.c + M.d * M.d);
         float eu = su > 1e-6f ? 0.5f / su : 0, ev = sv > 1e-6f ? 0.5f / sv : 0;
         if (im->in_l && u0 == im->in_l) u0 -= fminf(eu, im->in_l - 0.25f);

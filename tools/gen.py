@@ -157,19 +157,30 @@ class ScriptTable:
 PAD = 2     # shapes.render's transparent border, in pixels
 
 
-def solid_edges(rgba, w, h):
-    """Levels are walls of shapes that meet edge to edge (World 2's blocks).
-    Drawn at 0.6x they fall between pixels, and filtering blends each one's
-    edge with its transparent border: the sky shows through as a grid of
-    lines that Flash, drawing them on whole pixels, never had. Where a shape's
-    fill reaches its bounds (a solid edge pixel, nothing drawn in the border),
-    copy that edge into the border and inset the image by the border, so the
-    edge is drawn whole and filtering blends it only with itself. Other edges
-    keep their antialiased border. Returns the new bytes and the insets
-    (left, top, right, bottom)."""
+def solid_edges(rgba, w, h, ex, ey):
+    """Levels are walls of shapes that meet edge to edge (World 2's ground
+    is one square, scaled to each block). Drawn at 0.6x they fall between
+    pixels, and filtering blends each one's edge with its transparent
+    border: what is behind shows through as a grid of lines that Flash,
+    drawing them on whole pixels, never had. Where a shape's fill reaches
+    its bounds (a solid pixel inside the edge, nothing in the border), copy
+    that pixel out over the edge and the border, and inset the image to the
+    bounds' exact edge, so the edge is drawn whole and filtering blends it
+    only with itself. Other edges keep their antialiased border.
+
+    ex, ey: the bounds' size in pixels. The left and top edges fall on pixel
+    PAD; the right and bottom ones at PAD + ex, PAD + ey, often inside a
+    pixel: that pixel is only partly covered, and it is the solid pixel
+    before it that is copied (insets are fractional). Returns the new bytes
+    and the insets (left, top, right, bottom), in pixels."""
     if w <= 2 * PAD or h <= 2 * PAD:
         return rgba, (0, 0, 0, 0)
     a = memoryview(rgba)[3::4]
+    rx, by = PAD + ex, PAD + ey                    # right, bottom edges
+    sx = math.ceil(rx) - 1 if rx == int(rx) else int(rx) - 1   # last whole column
+    sy = math.ceil(by) - 1 if by == int(by) else int(by) - 1
+    if sx <= PAD or sy <= PAD:
+        return rgba, (0, 0, 0, 0)
 
     def col(x):
         return a[x::w]
@@ -183,9 +194,9 @@ def solid_edges(rgba, w, h):
     def colpart(x):
         return a[PAD * w + x:(h - PAD) * w:w]
     el = PAD if solid(colpart(PAD), [col(x) for x in range(PAD)]) else 0
-    er = PAD if solid(colpart(w - PAD - 1), [col(x) for x in range(w - PAD, w)]) else 0
+    er = w - rx if solid(colpart(sx), [col(x) for x in range(w - PAD, w)]) else 0
     et = PAD if solid(row(PAD)[PAD:w - PAD], [row(y) for y in range(PAD)]) else 0
-    eb = PAD if solid(row(h - PAD - 1)[PAD:w - PAD], [row(y) for y in range(h - PAD, h)]) else 0
+    eb = h - by if solid(row(sy)[PAD:w - PAD], [row(y) for y in range(h - PAD, h)]) else 0
     if not (el or er or et or eb):
         return rgba, (0, 0, 0, 0)
     out = bytearray(rgba)
@@ -196,15 +207,15 @@ def solid_edges(rgba, w, h):
             px = out[o + PAD * 4:o + PAD * 4 + 4]
             out[o:o + PAD * 4] = px * PAD
         if er:
-            px = out[o + (w - PAD - 1) * 4:o + (w - PAD) * 4]
-            out[o + (w - PAD) * 4:o + stride] = px * PAD
+            px = out[o + sx * 4:o + (sx + 1) * 4]
+            out[o + (sx + 1) * 4:o + stride] = px * (w - sx - 1)
     if et:
         src = out[PAD * stride:(PAD + 1) * stride]
         for y in range(PAD):
             out[y * stride:(y + 1) * stride] = src
     if eb:
-        src = out[(h - PAD - 1) * stride:(h - PAD) * stride]
-        for y in range(h - PAD, h):
+        src = out[sy * stride:(sy + 1) * stride]
+        for y in range(sy + 1, h):
             out[y * stride:(y + 1) * stride] = src
     return bytes(out), (el, et, er, eb)
 
@@ -439,7 +450,8 @@ def main():
             return first, 0
         surf, ox, oy = render(shape_def, k, swf.chars)
         w, h = surf.get_width(), surf.get_height()
-        rgba, edge = solid_edges(to_rgba_bytes(surf), w, h)
+        xmin, xmax, ymin, ymax = shape_def['bounds']
+        rgba, edge = solid_edges(to_rgba_bytes(surf), w, h, (xmax - xmin) * k / 20.0, (ymax - ymin) * k / 20.0)
         total_px += w * h
         px = 1.0 / k
         # images over TILE are cut in TILE-square tiles, so that only the tiles
@@ -609,8 +621,9 @@ def main():
     w('const FlImage g_images[] = {')
     for im in images or [(0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0)]:
         im = tuple(im) + (0,) * (11 - len(im))   # font atlases have no insets
-        w('    {%d, %d, %sf, %sf, %sf, %d, %d, %d, %d, %d, %d},' % (im[0], im[1], repr(float(im[2])), repr(float(im[3])),
-                                                           repr(float(im[4])), im[5], im[6], im[7], im[8], im[9], im[10]))
+        w('    {%d, %d, %sf, %sf, %sf, %d, %d, %sf, %sf, %sf, %sf},' % (
+            im[0], im[1], repr(float(im[2])), repr(float(im[3])), repr(float(im[4])), im[5], im[6],
+            repr(float(im[7])), repr(float(im[8])), repr(float(im[9])), repr(float(im[10]))))
     w('};\n')
     w('const FlShape g_shapes[] = {')
     for b, f, n in shapes:
