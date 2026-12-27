@@ -306,8 +306,11 @@ int main(void)
             int nt;
             unsigned tb;
             gpu_stats(&nt, &tb);
-            plat_log("frame %lu: %.1f fps, %u ms, %d textures, %u KB, linear free %lu KB", (unsigned long)P.frame_counter,
-                     fps, cpu_ms, nt, tb >> 10, (unsigned long)(linearSpaceFree() >> 10));
+            unsigned dropped, under;
+            audio_stats(&dropped, &under);
+            plat_log("frame %lu: %.1f fps, %u ms, %d textures, %u KB, linear free %lu KB, audio dropped %u, underruns %u",
+                     (unsigned long)P.frame_counter, fps, cpu_ms, nt, tb >> 10, (unsigned long)(linearSpaceFree() >> 10),
+                     dropped, under);
         }
     }
     plat_log("exit");

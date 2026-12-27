@@ -36,6 +36,24 @@ static int16_t *mbuf;
 static bool music_on = true;
 static float volume_music = 1.0f, volume_sfx = 1.0f;
 
+/* health, for the log: the music's buffers all ran dry before a refill
+ * (underruns); no buffer finished for 2 s while music played (stalled: the
+ * DSP or ndsp's thread stopped, e.g. after sleep) */
+static unsigned underruns;
+static u64 last_done;
+static bool stalled;
+static aptHookCookie apt_cookie;
+
+static void apt_hook(APT_HookType hook, void *param)
+{
+    (void)param;
+    static const char *const names[] = {"suspend", "restore", "sleep", "wakeup", "exit"};
+    if (hook <= APTHOOK_ONEXIT)
+        plat_log("apt: %s (ndsp dropped %lu frames so far)", names[hook], (unsigned long)ndspGetDroppedFrames());
+    if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP)
+        last_done = svcGetSystemTick();   /* the time away is not a stall */
+}
+
 bool audio_init(void)
 {
     if (R_FAILED(ndspInit()))
@@ -58,6 +76,7 @@ bool audio_init(void)
         }
     }
     mbuf = linearAlloc(MBUF_SAMPLES * 2 * NMBUF);
+    aptHook(&apt_cookie, apt_hook, NULL);
     for (int c = 0; c <= SFX_LAST; c++) {
         ndspChnReset(c);
         ndspChnSetInterp(c, NDSP_INTERP_LINEAR);
@@ -71,6 +90,13 @@ void audio_exit(void)
 {
     if (!ok)
         return;
+    aptUnhook(&apt_cookie);
+    /* a stalled ndsp waits on the DSP forever, and ndspExit with it (the game
+     * froze on quit): leave it to the process's end */
+    if (stalled) {
+        plat_log("audio stalled: not closing the DSP");
+        return;
+    }
     ndspExit();
     if (music_vorb)
         stb_vorbis_close(music_vorb);
@@ -146,6 +172,7 @@ static void music_start(int si, int loops)
     plat_log("music %d, %d loops", si, loops);
     music_sound = si;
     music_loops = loops > 0 ? loops : 1;
+    last_done = svcGetSystemTick();
     ndspChnSetRate(MUSIC_CH, (float)s->rate);
     set_mix(MUSIC_CH, music_on ? volume_music : 0);
     for (int i = 0; i < NMBUF; i++)
@@ -156,9 +183,32 @@ void audio_update(void)
 {
     if (!ok || !music_vorb)
         return;
+    int done = 0;
+    for (int i = 0; i < NMBUF; i++)
+        if (mwb[i].status == NDSP_WBUF_DONE)
+            done++;
+    u64 now = svcGetSystemTick();
+    if (done) {
+        if (stalled)
+            plat_log("music %d: playing again", music_sound);
+        stalled = false;
+        last_done = now;
+        if (done == NMBUF && music_loops)
+            underruns++;
+    } else if (!stalled && music_loops && last_done && now - last_done > 2 * (u64)SYSCLOCK_ARM11) {
+        stalled = true;
+        plat_log("music %d: stalled (no buffer done for 2 s; ndsp dropped %lu frames)", music_sound,
+                 (unsigned long)ndspGetDroppedFrames());
+    }
     for (int i = 0; i < NMBUF; i++)
         if (mwb[i].status == NDSP_WBUF_DONE)
             music_fill(&mwb[i], mbuf + i * MBUF_SAMPLES);
+}
+
+void audio_stats(unsigned *dropped, unsigned *under)
+{
+    *dropped = ok ? (unsigned)ndspGetDroppedFrames() : 0;
+    *under = underruns;
 }
 
 void plat_sound_start(int ch, const FlSoundStart *st)
