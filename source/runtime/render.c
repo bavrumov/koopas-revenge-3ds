@@ -26,7 +26,7 @@ static void draw_shape_index(int si, const FlMatrix *m, const FlCxform *cx)
         FlMatrix pm = {im->px, 0, 0, im->px, im->ox, im->oy};
         FlMatrix g;
         mat_mul(&pm, m, &g);
-        plat_draw_image(ii, 0, 0, im->w, im->h, &g, cx);
+        plat_draw_image(ii, im->in_l, im->in_t, im->w - im->in_r, im->h - im->in_b, &g, cx);
     }
 }
 

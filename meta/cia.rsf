@@ -54,10 +54,12 @@ AccessControlInfo:
   OtherUserSaveDataId2    : 0x00000
   OtherUserSaveDataId3    : 0x00000
   UseOtherVariationSaveData : false
-  # the DSP's memory: NDSP writes to it, so it is mapped read-write
-  MemoryMapping:
-    - 0x1FF00000-0x1FF7FFFF
+  # The DSP's memory, mapped as IO: uncached and read-write. NDSP writes to it
+  # (read-only aborted ndspInit) and polls the DSP's state there; a
+  # MemoryMapping entry maps it cached, so that state was read late and the
+  # music stuttered, then stopped after sleep (and froze the quit).
   IORegisterMapping:
+    - 0x1FF00000-0x1FF7FFFF
     - 0x1EC00000-0x1EFFFFFF
     - 0x1F000000-0x1F5FFFFF
   SystemCallAccess:

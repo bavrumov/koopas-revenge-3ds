@@ -91,6 +91,7 @@ typedef struct {
     float ox, oy;       /* shape-space position of pixel (0,0), stage pixels */
     float px;           /* stage pixels per image pixel */
     uint32_t off, len;  /* zlib data in shapes.pak */
+    uint8_t in_l, in_t, in_r, in_b;   /* a tile draws only its inner part (pixels) */
 } FlImage;
 
 typedef struct {

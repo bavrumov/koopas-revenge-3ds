@@ -11,6 +11,7 @@
  * equals the nesting level, and popping replays the mask to decrement it. */
 #include <3ds.h>
 #include <citro3d.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -370,6 +371,20 @@ void plat_draw_image(int img, float u0, float v0, float u1, float v1, const FlMa
         return;
     FlMatrix M;
     mat_mul(m, &view, &M);
+    /* Tiles that meet edge to edge (an inset edge: gen.py copied its pixels
+     * into the border, or a cut inside one big image): the PICA fills a pixel
+     * whose centre lies on a shared edge for neither quad, so while scrolling
+     * the sky flickered through as lines. Each such edge reaches half a pixel
+     * further, into the copied pixels: neighbours overlap instead. */
+    const FlImage *im = &g_images[img];
+    if (im->in_l | im->in_t | im->in_r | im->in_b) {
+        float su = sqrtf(M.a * M.a + M.b * M.b), sv = sqrtf(M.c * M.c + M.d * M.d);
+        float eu = su > 1e-6f ? 0.5f / su : 0, ev = sv > 1e-6f ? 0.5f / sv : 0;
+        if (im->in_l && u0 == im->in_l) u0 -= fminf(eu, im->in_l - 0.25f);
+        if (im->in_t && v0 == im->in_t) v0 -= fminf(ev, im->in_t - 0.25f);
+        if (im->in_r && u1 == im->w - im->in_r) u1 += fminf(eu, im->in_r - 0.25f);
+        if (im->in_b && v1 == im->h - im->in_b) v1 += fminf(ev, im->in_b - 0.25f);
+    }
     float xs[4], ys[4];
     mat_apply(&M, u0, v0, &xs[0], &ys[0]);
     mat_apply(&M, u1, v0, &xs[1], &ys[1]);
