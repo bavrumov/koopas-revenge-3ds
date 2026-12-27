@@ -157,67 +157,120 @@ class ScriptTable:
 PAD = 2     # shapes.render's transparent border, in pixels
 
 
-def solid_edges(rgba, w, h, ex, ey):
-    """Levels are walls of shapes that meet edge to edge (World 2's ground
-    is one square, scaled to each block). Drawn at 0.6x they fall between
-    pixels, and filtering blends each one's edge with its transparent
-    border: what is behind shows through as a grid of lines that Flash,
-    drawing them on whole pixels, never had. Where a shape's fill reaches
-    its bounds (a solid pixel inside the edge, nothing in the border), copy
-    that pixel out over the edge and the border, and inset the image to the
-    bounds' exact edge, so the edge is drawn whole and filtering blends it
-    only with itself. Other edges keep their antialiased border.
+_PARTIAL = re.compile(rb'[\x01-\xfe]')
 
-    ex, ey: the bounds' size in pixels. The left and top edges fall on pixel
-    PAD; the right and bottom ones at PAD + ex, PAD + ey, often inside a
-    pixel: that pixel is only partly covered, and it is the solid pixel
-    before it that is copied (insets are fractional). Returns the new bytes
-    and the insets (left, top, right, bottom), in pixels."""
-    if w <= 2 * PAD or h <= 2 * PAD:
+
+def seal_seams(rgba, w, h):
+    """cairo fills a shape's fills one by one, each antialiased, so where
+    two meet inside the shape their edge pixels add up to less than opaque
+    (conflation): a faint see-through line along every join, which Flash,
+    rasterizing all of a shape's edges in one pass, never draws. A pixel
+    not quite opaque with opaque pixels close on both sides (left and right,
+    or above and below) is such a join: make it opaque, its colour the
+    blend the two fills gave it (unpremultiplied)."""
+    a = bytes(rgba[3::4])
+    out = None
+    for y in range(h):
+        r = a[y * w:(y + 1) * w]
+        for m in _PARTIAL.finditer(r):
+            x = m.start()
+            i = y * w + x
+
+            def opaque(j):
+                return a[j] >= 250
+            hz = 2 <= x < w - 2 and (opaque(i - 1) or opaque(i - 2)) and (opaque(i + 1) or opaque(i + 2))
+            vt = 2 <= y < h - 2 and (opaque(i - w) or opaque(i - 2 * w)) and (opaque(i + w) or opaque(i + 2 * w))
+            if not (hz or vt):
+                continue
+            if out is None:
+                out = bytearray(rgba)
+            al = a[i]
+            o = i * 4
+            for c in range(3):
+                out[o + c] = min(255, (out[o + c] * 255 + al // 2) // al)
+            out[o + 3] = 255
+    return bytes(out) if out is not None else rgba
+
+
+def solid_edges(rgba, w, h):
+    """Levels are walls of shapes that meet edge to edge (World 2's ground
+    is one square, scaled to each block), and backgrounds are strips laid
+    side by side. Drawn at 0.6x their edges fall between pixels, and
+    filtering blends each one's edge pixel with the transparent border:
+    what is behind shows through as a line that Flash, drawing them on
+    whole pixels, never had. Where a side of the image is one straight,
+    solid edge, copy its last solid pixel out over the edge and the border,
+    and inset the image to the edge's exact position, so the edge is drawn
+    whole and filtering blends it only with itself. Other sides keep their
+    antialiased border.
+
+    A straight edge, seen from the right side: past it nothing is drawn;
+    the column before the partial one is solid in every row (corners
+    aside); the partial column has the same coverage in every row, which
+    puts the edge that far into it (a fill often stops short of its bounds,
+    and the edge rarely falls on a pixel). Returns the new bytes and the
+    insets (left, top, right, bottom), fractional pixels."""
+    if w <= 2 * PAD + 2 or h <= 2 * PAD + 2:
         return rgba, (0, 0, 0, 0)
     a = memoryview(rgba)[3::4]
-    rx, by = PAD + ex, PAD + ey                    # right, bottom edges
-    sx = math.ceil(rx) - 1 if rx == int(rx) else int(rx) - 1   # last whole column
-    sy = math.ceil(by) - 1 if by == int(by) else int(by) - 1
-    if sx <= PAD or sy <= PAD:
-        return rgba, (0, 0, 0, 0)
 
-    def col(x):
-        return a[x::w]
+    def col(x, lo, hi):
+        return a[lo * w + x:hi * w:w]
 
-    def row(y):
-        return a[y * w:(y + 1) * w]
+    def row(y, lo, hi):
+        return a[y * w + lo:y * w + hi]
 
-    def solid(line, border):
-        return max(line) >= 192 and all(max(b) == 0 for b in border)
+    def side(line, n, m):
+        """line(i) -> alphas across the edge's interior; i from the image's
+        side inwards, n of them. Returns (edge pixel index, inset) or None."""
+        def empty(ln):       # nothing, or a speck (a stray bit of the art)
+            return sum(1 for v in ln if v) * 10 < len(ln)
+        i = 0
+        while i < n and empty(line(i)):
+            i += 1
+        if i == 0 or i + 1 >= n:
+            return None      # drawn up to the image's side, or empty
+        part, inner = line(i), line(i + 1)
+        rows = [k for k, v in enumerate(inner) if v >= 250]
+        if len(rows) * 2 < len(inner) or max(inner) < 192:
+            return None      # mostly not solid along this side (a curve)
+        cov = [part[k] for k in rows]
+        if max(cov) - min(cov) > 64:
+            return None      # not straight: a slant of a quarter pixel at most
+        mean = sum(cov) / len(cov)
+        if mean >= 250:
+            return i, float(i)
+        return i + 1, i + 1 - mean / 255.0
 
-    def colpart(x):
-        return a[PAD * w + x:(h - PAD) * w:w]
-    el = PAD if solid(colpart(PAD), [col(x) for x in range(PAD)]) else 0
-    er = w - rx if solid(colpart(sx), [col(x) for x in range(w - PAD, w)]) else 0
-    et = PAD if solid(row(PAD)[PAD:w - PAD], [row(y) for y in range(PAD)]) else 0
-    eb = h - by if solid(row(sy)[PAD:w - PAD], [row(y) for y in range(h - PAD, h)]) else 0
-    if not (el or er or et or eb):
+    lo_y, hi_y = PAD + 1, h - PAD - 1          # rows away from the corners
+    lo_x, hi_x = PAD + 1, w - PAD - 1
+    L = side(lambda i: col(i, lo_y, hi_y), w // 2, 0)
+    R = side(lambda i: col(w - 1 - i, lo_y, hi_y), w // 2, 0)
+    T = side(lambda i: row(i, lo_x, hi_x), h // 2, 0)
+    B = side(lambda i: row(h - 1 - i, lo_x, hi_x), h // 2, 0)
+    if not (L or R or T or B):
         return rgba, (0, 0, 0, 0)
     out = bytearray(rgba)
     stride = w * 4
     for y in range(h):
         o = y * stride
-        if el:
-            px = out[o + PAD * 4:o + PAD * 4 + 4]
-            out[o:o + PAD * 4] = px * PAD
-        if er:
-            px = out[o + sx * 4:o + (sx + 1) * 4]
-            out[o + (sx + 1) * 4:o + stride] = px * (w - sx - 1)
-    if et:
-        src = out[PAD * stride:(PAD + 1) * stride]
-        for y in range(PAD):
+        if L:
+            sx = L[0]
+            out[o:o + sx * 4] = out[o + sx * 4:o + sx * 4 + 4] * sx
+        if R:
+            sx = w - 1 - R[0]
+            out[o + (sx + 1) * 4:o + stride] = out[o + sx * 4:o + (sx + 1) * 4] * (w - sx - 1)
+    if T:
+        sy = T[0]
+        src = out[sy * stride:(sy + 1) * stride]
+        for y in range(sy):
             out[y * stride:(y + 1) * stride] = src
-    if eb:
+    if B:
+        sy = h - 1 - B[0]
         src = out[sy * stride:(sy + 1) * stride]
         for y in range(sy + 1, h):
             out[y * stride:(y + 1) * stride] = src
-    return bytes(out), (el, et, er, eb)
+    return bytes(out), (L[1] if L else 0, T[1] if T else 0, R[1] if R else 0, B[1] if B else 0)
 
 
 # ------------------------------------------------------------------ scale analysis
@@ -450,8 +503,7 @@ def main():
             return first, 0
         surf, ox, oy = render(shape_def, k, swf.chars)
         w, h = surf.get_width(), surf.get_height()
-        xmin, xmax, ymin, ymax = shape_def['bounds']
-        rgba, edge = solid_edges(to_rgba_bytes(surf), w, h, (xmax - xmin) * k / 20.0, (ymax - ymin) * k / 20.0)
+        rgba, edge = solid_edges(seal_seams(to_rgba_bytes(surf), w, h), w, h)
         total_px += w * h
         px = 1.0 / k
         # images over TILE are cut in TILE-square tiles, so that only the tiles

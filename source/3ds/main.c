@@ -134,6 +134,7 @@ static void screenshot(void)
 
 static float cur_x = 275, cur_y = 200;     /* cursor, stage coordinates */
 static bool touch_was;
+static bool was_paused, input_gate;   /* see the main loop */
 
 static void map_keys(u32 held)
 {
@@ -238,19 +239,32 @@ int main(void)
         BottomAction act = bottom_update(down, held, &gs);
         if (act == BA_QUIT)
             break;
-        if (!bottom_paused()) {
-            map_keys(held);
+        /* The press or touch that closed the pause menu is still down on
+         * the next frame: the game would take it (A on the map starts the
+         * level under the cursor, a touch scrolls it). After the menu
+         * closes, the game gets no buttons and no touch until all are let
+         * go (the circle pad's position aside). */
+        bool paused_now = bottom_paused();
+        if (was_paused && !paused_now)
+            input_gate = true;
+        was_paused = paused_now;
+        if (input_gate && !(held & ~(u32)(KEY_CPAD_RIGHT | KEY_CPAD_LEFT | KEY_CPAD_UP | KEY_CPAD_DOWN |
+                                          KEY_CSTICK_RIGHT | KEY_CSTICK_LEFT | KEY_CSTICK_UP | KEY_CSTICK_DOWN)))
+            input_gate = false;
+        if (!paused_now) {
+            const u32 held_g = input_gate ? 0 : held, down_g = input_gate ? 0 : down;
+            map_keys(held_g);
             if (bottom_take_esc())
                 P.keys[27] = true;
-            menu_cursor(down, held, level);
+            menu_cursor(down_g, held_g, level);
             /* the bottom screen's copy of the menus, or A on the top screen */
             float tx, ty;
-            bool touching = bottom_touch_stage(&gs, &tx, &ty);
+            bool touching = !input_gate && bottom_touch_stage(&gs, &tx, &ty);
             if (touching) {
                 cur_x = tx;
                 cur_y = ty;
             }
-            bool click = !level && ((held & KEY_A) || touching);
+            bool click = !level && ((held_g & KEY_A) || touching);
             player_mouse(cur_x, cur_y, click);
             touch_was = touching;
             u64 ts = svcGetSystemTick();
