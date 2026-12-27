@@ -4,7 +4,7 @@
  *   world map a level list (locked levels greyed, as on the map), Save / Load
  *   in a level the game's status: lives, coins, babies, shell, the level's name
  *             and how far through it the koopa is
- *   paused    (START) resume, save / load state, music, the game's own quit
+ *   paused    (START, or L + R) resume, save / load state, music, the game's own quit
  *             menu, exit
  *
  * Save / load state is the port's suspend: one slot, anywhere in the game
@@ -81,10 +81,38 @@ void bottom_init(void)
 
 bool bottom_paused(void) { return paused; }
 
+/* L + R opens and closes the pause menu, as START does. It acts when they are
+ * let go, and only if no other button was down while both were held, so
+ * L + R + START (quit) and L + R + SELECT (the cheat) still work. Watched on
+ * every vblank, so a quick press between movie frames counts. */
+static bool lr_held, lr_spoiled, lr_toggle;
+
+static void lr_watch(uint32_t down, uint32_t held)
+{
+    const uint32_t lr = KEY_L | KEY_R;
+    if ((held & lr) == lr) {
+        if (!lr_held) {
+            lr_held = true;
+            lr_spoiled = false;
+        }
+        /* any other button, even one held from before (the circle pad and
+         * touch aside: they drift and rest under a thumb) */
+        const uint32_t ignore = lr | KEY_TOUCH | KEY_CPAD_LEFT | KEY_CPAD_RIGHT | KEY_CPAD_UP |
+                                KEY_CPAD_DOWN | KEY_CSTICK_LEFT | KEY_CSTICK_RIGHT | KEY_CSTICK_UP |
+                                KEY_CSTICK_DOWN;
+        if ((down | held) & ~ignore)
+            lr_spoiled = true;
+    } else if (lr_held) {
+        lr_held = false;
+        if (!lr_spoiled)
+            lr_toggle = true;
+    }
+}
+
 void bottom_input_only(uint32_t down, uint32_t held)
 {
-    (void)held;
     pending_down |= down;
+    lr_watch(down, held);
 }
 
 /* ------------------------------------------------------------------ helpers */
@@ -216,6 +244,7 @@ static const Rect LOAD_BTN = {242, 30, 312, 56};
 
 BottomAction bottom_update(uint32_t down, uint32_t held, const GameState *gs)
 {
+    lr_watch(down, held);
     down |= pending_down;
     pending_down = 0;
     bool touch = (held & KEY_TOUCH) != 0;
@@ -225,7 +254,9 @@ BottomAction bottom_update(uint32_t down, uint32_t held, const GameState *gs)
     bool tap = touch && !touch_down_prev;
     touch_down_prev = touch;
 
-    if (down & KEY_START) {
+    bool lr = lr_toggle;
+    lr_toggle = false;
+    if ((down & KEY_START) || lr) {
         paused = !paused;
         pause_sel = 0;
         return BA_NONE;
@@ -250,6 +281,7 @@ BottomAction bottom_update(uint32_t down, uint32_t held, const GameState *gs)
             break;
         case PM_SAVESTATE: {
             int loops, si = audio_music(&loops);
+            plat_log("saving with music %d, %d loops", si, loops);
             if (state_save(STATE_FILE, si, loops)) {
                 const char *where = gs->scene == SCENE_LEVEL ? level_name(gs->label) : gs->label[0] ? gs->label : "menu";
                 snprintf(state_info, sizeof state_info, "%s, %d lives", where, gs->lives);
@@ -372,7 +404,7 @@ static void draw_level(const GameState *gs)
 
     text(8, 186, 10, C_DIM, "A/B  jump, flutter      X/Y  run, fire");
     text(8, 202, 10, C_DIM, "Up  doors, pipes        SELECT  quit menu");
-    text(8, 218, 10, C_DIM, "START  pause");
+    text(8, 218, 10, C_DIM, "START or L+R  pause");
 }
 
 static void draw_map(const GameState *gs)

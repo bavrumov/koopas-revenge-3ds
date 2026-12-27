@@ -9,7 +9,7 @@ its vector art is rasterized into textures, its timelines become C tables, and i
 ActionScript becomes C functions. A small runtime then plays all of that the way
 Flash Player 6 did, drawing on the 3DS GPU at the original 20 fps.
 
-**Status: 1.1, complete; 1.1 adds save states, 1.1.2 makes the `.cia` start from the HOME Menu.** The whole game plays on hardware at 19–20 fps. Its
+**Status: 1.1, complete; 1.1 adds save states, 1.1.2 makes the `.cia` start from the HOME Menu, 1.1.3 opens the pause menu with L + R too.** The whole game plays on hardware at 19–20 fps. Its
 logic matches the original frame for frame: checked against Ruffle on every tick
 of the training level and Bowser's Castle 1 (`docs/reference-traces.md`).
 
@@ -25,7 +25,7 @@ of the training level and Bowser's Castle 1 (`docs/reference-traces.md`).
   - in levels: lives, coins, babies, your shell and a progress bar
   - on the world map: a touch list of every level (locked ones greyed out, as on the map) and Save / Load
   - in menus: a touch copy of the screen, so you can tap the buttons
-  - START pauses: resume, save / load state, music on/off, the game's own quit menu, exit
+  - START (or L + R) pauses: resume, save / load state, music on/off, the game's own quit menu, exit
 - The game's three save slots, kept on the SD card
 - **Save state (suspend), new in this port.** One slot, anywhere, even mid-level: START → Save state, and Load state later, also after restarting the game. It never touches the game's own save slots.
 - Runs on Old and New 3DS
@@ -65,7 +65,7 @@ Saves and a log are written to `sdmc:/3ds/koopas_revenge_3ds/`.
 | A / B | Jump, flutter |
 | X / Y | Run, fire |
 | SELECT | The game's "quit level" menu |
-| START | Pause menu (bottom screen) |
+| START, or L + R | Pause menu (bottom screen) |
 | Touch | Menu buttons, the level list and Save / Load |
 | Circle Pad / A (in menus) | Move the cursor and click |
 | L + R + START | Quit to the Homebrew Launcher |

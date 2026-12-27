@@ -104,8 +104,16 @@ static void music_fill(ndspWaveBuf *wb, int16_t *pcm)
         if (n <= 0) {
             if (music_loops > 1) {
                 music_loops--;
-                stb_vorbis_seek_start(music_vorb);
+                if (!stb_vorbis_seek_start(music_vorb)) {
+                    plat_log("music %d: could not loop", music_sound);
+                    music_loops = 0;
+                    break;
+                }
                 continue;
+            }
+            if (music_loops) {   /* once: the buffers then stay done */
+                plat_log("music %d ended", music_sound);
+                music_loops = 0;
             }
             break;
         }
@@ -125,12 +133,17 @@ static void music_start(int si, int loops)
     music_stop();
     const FlSound *s = &g_sounds[si];
     ogg = malloc(s->len);
-    if (!ogg || pak_sound(si, 0, ogg, s->len) != s->len)
+    if (!ogg || pak_sound(si, 0, ogg, s->len) != s->len) {
+        plat_log("music %d: %s", si, ogg ? "could not read it" : "no memory for it");
         return;
+    }
     int err;
     music_vorb = stb_vorbis_open_memory(ogg, (int)s->len, &err, NULL);
-    if (!music_vorb)
+    if (!music_vorb) {
+        plat_log("music %d: could not open it (error %d)", si, err);
         return;
+    }
+    plat_log("music %d, %d loops", si, loops);
     music_sound = si;
     music_loops = loops > 0 ? loops : 1;
     ndspChnSetRate(MUSIC_CH, (float)s->rate);
@@ -155,8 +168,10 @@ void plat_sound_start(int ch, const FlSoundStart *st)
     int si = g_chars[ch].idx;
     const FlSound *s = &g_sounds[si];
     if (st->stop) {
-        if (si == music_sound)
+        if (si == music_sound) {
+            plat_log("music %d stopped by the movie", si);
             music_stop();
+        }
         for (int c = SFX_FIRST; c <= SFX_LAST; c++)
             if (ch_sound[c] == si) {
                 ndspChnWaveBufClear(c);
@@ -207,6 +222,7 @@ int audio_music(int *loops)
 
 void audio_music_restart(int si, int loops)
 {
+    plat_log("state's music: %d, %d loops", si, loops);
     music_stop();
     if (si >= 0 && g_sounds[si].music)   /* si comes from this build: the state checks it */
         music_start(si, loops);
